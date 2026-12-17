@@ -34,7 +34,18 @@ final class LinesView: NSView {
         }
         vScroller.action = #selector(vScrolled(_:))
         hScroller.action = #selector(hScrolled(_:))
+        registerForDraggedTypes([.fileURL])
         applyFont()
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppedFileURLs(sender).isEmpty ? [] : .copy
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard !droppedFileURLs(sender).isEmpty else { return false }
+        openDroppedFiles(sender)
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError() }

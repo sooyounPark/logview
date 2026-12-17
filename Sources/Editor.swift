@@ -113,6 +113,49 @@ final class LineNumberRuler: NSRulerView {
     }
 }
 
+/// 파일을 끌어다 놓으면 경로를 글자로 넣는 대신 새 탭으로 연다
+final class DropTextView: NSTextView {
+    private var droppingFiles = false
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppingFiles = !droppedFileURLs(sender).isEmpty
+        return droppingFiles ? .copy : super.draggingEntered(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        droppingFiles ? .copy : super.draggingUpdated(sender)
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if droppingFiles { droppingFiles = false } else { super.draggingExited(sender) }
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        droppingFiles ? true : super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard droppingFiles else { return super.performDragOperation(sender) }
+        openDroppedFiles(sender)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) {
+        if droppingFiles { droppingFiles = false } else { super.concludeDragOperation(sender) }
+    }
+}
+
+func droppedFileURLs(_ info: NSDraggingInfo) -> [URL] {
+    (info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+        options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+}
+
+func openDroppedFiles(_ info: NSDraggingInfo) {
+    let urls = droppedFileURLs(info)
+    // 끌기가 끝난 뒤에 연다(빈 새 문서 탭이 열린 파일로 바뀌며 닫힐 수 있음)
+    DispatchQueue.main.async { for u in urls { AppDelegate.shared.openFile(u) } }
+}
+
 final class EditorViewController: NSViewController, TabContent, NSTextViewDelegate, MemoFindActions {
     let tabID: String
     private(set) var fileURL: URL?
@@ -168,7 +211,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         let tc = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         tc.widthTracksTextView = true
         lm.addTextContainer(tc)
-        let tv = NSTextView(frame: .zero, textContainer: tc)
+        let tv = DropTextView(frame: .zero, textContainer: tc)
         tv.minSize = .zero
         tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         tv.isVerticallyResizable = true
