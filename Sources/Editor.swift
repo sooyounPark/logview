@@ -146,8 +146,10 @@ final class DropTextView: NSTextView {
 }
 
 func droppedFileURLs(_ info: NSDraggingInfo) -> [URL] {
-    (info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+    let urls = (info.draggingPasteboard.readObjects(forClasses: [NSURL.self],
         options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+    // 폴더는 열 수 없으니 뺀다(여러 개 놓을 때 오류 창이 줄줄이 뜨지 않게)
+    return urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true }
 }
 
 func openDroppedFiles(_ info: NSDraggingInfo) {
