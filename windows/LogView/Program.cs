@@ -24,7 +24,7 @@ public static class Program
         var files = args.Where(a => !a.StartsWith("--")).Select(a => { try { return Path.GetFullPath(a); } catch { return a; } }).ToArray();
 
         // 이미 떠 있으면 그 창에 파일만 넘기고 끝낸다(탭으로 열림, 세션이 둘로 갈리지 않게)
-        using var mutex = new Mutex(true, Id, out bool first);
+        using var mutex = new Mutex(true, "Local\\" + Id, out bool first);
         if (!first)
         {
             for (int attempt = 0; attempt < 10; attempt++)
@@ -32,7 +32,8 @@ public static class Program
                 try
                 {
                     AllowSetForegroundWindow(-1);
-                    using var c = new NamedPipeClientStream(".", Id, PipeDirection.Out);
+                    // 같은 사용자가 만든 통로에만 붙는다(다른 계정이 같은 이름으로 가로채지 못하게)
+                    using var c = new NamedPipeClientStream(".", Id, PipeDirection.Out, PipeOptions.CurrentUserOnly);
                     c.Connect(500);
                     var data = Encoding.UTF8.GetBytes(string.Join("\n", files) + "\n");
                     c.Write(data, 0, data.Length);
@@ -80,7 +81,8 @@ public static class Program
             {
                 try
                 {
-                    using var s = new NamedPipeServerStream(Id, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+                    // 같은 사용자만 접속할 수 있다
+                    using var s = new NamedPipeServerStream(Id, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                     await s.WaitForConnectionAsync();
                     using var r = new StreamReader(s, Encoding.UTF8);
                     var text = await r.ReadToEndAsync();
