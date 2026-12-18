@@ -116,14 +116,18 @@ final class LineNumberRuler: NSRulerView {
 /// 파일을 끌어다 놓으면 경로를 글자로 넣는 대신 새 탭으로 연다
 final class DropTextView: NSTextView {
     private var droppingFiles = false
+    private var dropOp: NSDragOperation = []
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        droppingFiles = !droppedFileURLs(sender).isEmpty
-        return droppingFiles ? .copy : super.draggingEntered(sender)
+        // 파일 URL 이 하나라도 있으면 글자로 넣지 않는다. 전부 폴더면 아무것도 안 한다.
+        droppingFiles = hasFileURLs(sender)
+        guard droppingFiles else { return super.draggingEntered(sender) }
+        dropOp = droppedFileURLs(sender).isEmpty ? [] : .copy
+        return dropOp
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        droppingFiles ? .copy : super.draggingUpdated(sender)
+        droppingFiles ? dropOp : super.draggingUpdated(sender)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -143,6 +147,11 @@ final class DropTextView: NSTextView {
     override func concludeDragOperation(_ sender: NSDraggingInfo?) {
         if droppingFiles { droppingFiles = false } else { super.concludeDragOperation(sender) }
     }
+}
+
+func hasFileURLs(_ info: NSDraggingInfo) -> Bool {
+    info.draggingPasteboard.canReadObject(forClasses: [NSURL.self],
+        options: [.urlReadingFileURLsOnly: true])
 }
 
 func droppedFileURLs(_ info: NSDraggingInfo) -> [URL] {
