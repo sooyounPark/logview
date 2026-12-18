@@ -116,10 +116,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @discardableResult
     func add(_ content: TabContent & NSViewController, after host: NSWindow?, frame: String? = nil, show: Bool = true) -> TabWindowController {
         let c = TabWindowController(content: content)
-        let host = host ?? (NSApp.keyWindow?.windowController as? TabWindowController)?.window ?? lastActive?.window ?? controllers.last?.window
+        let host = host ?? tabHost()
         controllers.append(c)
         guard let w = c.window else { return c }
-        if let host, host !== w, host.isVisible {
+        if let host, host !== w {
+            // 최소화돼 있거나 다른 데스크톱(Space)에 있어도 그 창의 탭으로 붙인다(새 창으로 따로 뜨지 않게)
+            if host.isMiniaturized { host.deminiaturize(nil) }
             w.setFrame(host.frame, display: false)
             host.addTabbedWindow(w, ordered: .above)
         } else if let frame {
@@ -137,6 +139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         DispatchQueue.main.async { self.tidyTabBars() }
         scheduleSessionSave()
         return c
+    }
+
+    /// 새 탭을 붙일 창: 지금 쓰는 창 > 마지막에 쓴 창 > 아무 로그뷰 창(최소화된 것 포함)
+    private func tabHost() -> NSWindow? {
+        let candidates: [NSWindow?] = [NSApp.keyWindow, NSApp.mainWindow, lastActive?.window] + controllers.reversed().map { $0.window }
+        for case let win? in candidates where win.windowController is TabWindowController && (win.isVisible || win.isMiniaturized) {
+            // 같은 탭 묶음에서 지금 앞에 보이는 탭 창
+            return win.tabGroup?.selectedWindow ?? win
+        }
+        return nil
     }
 
     private func nextUntitledName() -> String {
