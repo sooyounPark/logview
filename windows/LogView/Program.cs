@@ -13,8 +13,10 @@ namespace LogView;
 public static class Program
 {
     // string.GetHashCode 는 실행마다 달라서 쓰면 안 된다(창이 여러 개 뜨고 세션이 갈림)
-    static readonly string Id = "LogView." + Convert.ToHexString(
-        System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Environment.UserDomainName + "\\" + Environment.UserName)))[..16];
+    // 사용자(SID)와 로그인 세션마다 따로: 빠른 사용자 전환·원격 접속에서 서로 섞이지 않게
+    static readonly string Id = "LogView." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(
+        (System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName) + "|" +
+        System.Diagnostics.Process.GetCurrentProcess().SessionId)))[..16];
 
     [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int pid);
 
@@ -77,19 +79,22 @@ public static class Program
     {
         Task.Run(async () =>
         {
+            int failures = 0;
             while (true)
             {
                 try
                 {
                     // 같은 사용자만 접속할 수 있다
                     using var s = new NamedPipeServerStream(Id, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                    failures = 0;
                     await s.WaitForConnectionAsync();
                     using var r = new StreamReader(s, Encoding.UTF8);
                     var text = await r.ReadToEndAsync();
                     var paths = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     _ = win.Dispatcher.BeginInvoke(() => win.OpenFromOutside(paths));
                 }
-                catch { await Task.Delay(200); }
+                // 계속 실패하면 점점 드물게(최대 30초) 다시 시도한다
+                catch { failures++; await Task.Delay(Math.Min(30_000, 200 * (1 << Math.Min(failures, 8)))); }
             }
         });
     }
