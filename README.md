@@ -1,6 +1,6 @@
 # 로그뷰
 
-수 GB짜리 로그도 바로 열리는 맥용 텍스트 편집기입니다. 가볍고, 앱을 껐다 켜도 열어 둔 탭과 저장하지 않은 내용이 그대로 남습니다.
+수 GB짜리 로그도 바로 열리는 맥·윈도우용 텍스트 편집기입니다. 가볍고, 앱을 껐다 켜도 열어 둔 탭과 저장하지 않은 내용이 그대로 남습니다.
 
 ![로그뷰 화면](docs/screenshot.png)
 
@@ -34,40 +34,55 @@
 
 ## 설치
 
-Xcode 명령행 도구(`xcode-select --install`)만 있으면 됩니다. Xcode 프로젝트 없이 `swiftc`로 바로 빌드합니다.
+[Releases](https://github.com/sooyounPark/logview/releases) 에서 받습니다.
+
+**맥** (macOS 14 이상, 인텔·애플 실리콘 모두)
+1. `LogView-<버전>-mac.dmg` 를 열고 로그뷰를 Applications 폴더로 끌어다 놓습니다.
+2. 처음 열 때 "Apple이 확인할 수 없습니다" 창이 뜨면 **완료**를 누르고, 시스템 설정 > 개인정보 보호 및 보안 맨 아래에서 **그래도 열기**를 누릅니다. 개인이 만든 앱이라 Apple 유료 서명이 없어서 한 번 거치는 단계입니다.
+
+**윈도우** (윈도우 10·11, 64비트)
+1. `LogView-<버전>-windows-setup.exe` 를 실행합니다. 관리자 권한 없이 내 사용자 폴더에 설치되고, 시작 메뉴와 "연결 프로그램" 목록에 들어갑니다.
+2. "Windows의 PC 보호" 창이 뜨면 **추가 정보** > **실행**을 누릅니다(코드 서명 인증서가 없어서 뜹니다).
+3. 설치 없이 쓰려면 `LogView-<버전>-windows-portable.zip` 을 풀어 `LogView.exe` 를 실행합니다.
+
+### 기본 앱으로 쓰기
+
+- 맥: Finder에서 파일을 고르고 ⌘I(정보 가져오기) > "다음으로 열기"에서 로그뷰 선택 > **모두 변경**.
+- 윈도우: 파일을 오른쪽 클릭 > 연결 프로그램 > 다른 앱 선택 > 로그뷰 > **항상**.
+
+### 직접 빌드
 
 ```sh
 git clone https://github.com/sooyounPark/logview.git
 cd logview
-./build.sh          # 빌드 후 /Applications/로그뷰.app 에 설치
-./build.sh --no-install   # 빌드만 (build/Memopad.app)
+./build.sh                      # 맥: 빌드 후 /Applications/로그뷰.app 에 설치 (Xcode 명령행 도구만 있으면 됨)
+scripts/package-mac.sh          # 맥: dist/ 에 .dmg 만들기(인텔·애플 실리콘 겸용)
+dotnet publish windows/LogView -c Release -r win-x64 --self-contained -p:PublishSingleFile=true   # 윈도우(.NET 10 SDK)
 ```
 
-macOS 14 이상, Apple Silicon 기준입니다.
-
-### 기본 앱으로 쓰기
-
-Finder에서 파일을 고르고 ⌘I(정보 가져오기) → "다음으로 열기"에서 로그뷰 선택 → **모두 변경**.
+`v1.2.0` 처럼 v로 시작하는 태그를 올리면 GitHub Actions 가 맥·윈도우 설치 파일을 만들어 Releases 에 붙입니다.
 
 ## 단축키
 
-| 기능 | 단축키 |
-|---|---|
-| 새 탭 | ⌘T |
-| 열기 | ⌘O |
-| 저장 / 다른 이름으로 저장 | ⌘S / ⇧⌘S |
-| 찾기 / 찾아 바꾸기 | ⌘F / ⌥⌘F |
-| 다음 / 이전 찾기 | ⌘G / ⇧⌘G |
-| 줄로 이동 | ⌘L |
-| 맨 아래 (따라가기 다시 켜기) | ⌘↓ |
-| 자동 줄 바꿈 | ⌥⌘W |
-| 글자 크게 / 작게 / 기본 | ⌘+ / ⌘- / ⌘0 |
+| 기능 | 맥 | 윈도우 |
+|---|---|---|
+| 새 탭 | ⌘T | Ctrl+N 또는 Ctrl+T |
+| 열기 | ⌘O | Ctrl+O |
+| 저장 / 다른 이름으로 저장 | ⌘S / ⇧⌘S | Ctrl+S / Ctrl+Shift+S |
+| 탭 닫기 | ⌘W | Ctrl+W, 가운데 클릭 |
+| 찾기 / 찾아 바꾸기 | ⌘F / ⌥⌘F | Ctrl+F / Ctrl+H |
+| 다음 / 이전 찾기 | ⌘G / ⇧⌘G | F3 / Shift+F3 |
+| 줄로 이동 | ⌘L | Ctrl+G |
+| 맨 아래 (따라가기 다시 켜기) | ⌘↓ | Ctrl+End |
+| 자동 줄 바꿈 | ⌥⌘W | Alt+Z |
+| 글자 크게 / 작게 / 기본 | ⌘+ / ⌘- / ⌘0 | Ctrl++ / Ctrl+- / Ctrl+0 |
 
 ## 한계
 
 - 32MB가 넘는 파일은 보기만 됩니다(편집 불가).
 - 코드 색 구분은 없습니다.
-- 정식 개발자 서명이 없어서 직접 빌드해 쓰는 걸 전제로 합니다.
+- 맥·윈도우 모두 유료 서명이 없어서 처음 실행할 때 확인 창이 한 번 뜹니다.
+- 윈도우판은 화면을 WPF로 따로 만들었습니다. 기능은 같고 모양은 윈도우 11에 맞췄습니다. 윈도우판 편집기의 줄 간격은 기본값입니다(대용량 보기는 맥과 같음).
 
 ## 구조
 
@@ -80,6 +95,11 @@ Finder에서 파일을 고르고 ⌘I(정보 가져오기) → "다음으로 열
 | `Sources/TextCodec.swift` | 인코딩·줄 끝 판별과 변환 |
 | `Sources/Session.swift` | 세션 파일, 설정, 공용 함수 |
 | `Sources/Style.swift` | 두 화면이 같이 쓰는 모양 값(줄 간격, 줄 번호 칸), 상태 줄, 안내 줄 |
+| `windows/LogView/` | 윈도우판(C# WPF): `Core/` 는 인코딩·줄 색인·세션, `LargeTab.cs` 는 대용량 보기, `EditorTab.cs` 는 편집기(AvalonEdit) |
+| `windows/CoreTest/` | 윈도우판 핵심 로직 시험(맥·리눅스에서도 `dotnet run`) |
+| `windows/installer.iss` | 윈도우 설치 파일(Inno Setup) |
+| `scripts/package-mac.sh` | 맥 .dmg 만들기 |
+| `.github/workflows/release.yml` | 태그를 올리면 두 설치 파일을 만들어 Releases 에 붙임 |
 | `tools/make-icon.swift` | 앱 아이콘 그리기 (`swift tools/make-icon.swift AppIcon.iconset` 후 `iconutil`) |
 
 화면 없이 색인·검색만 시험하려면:

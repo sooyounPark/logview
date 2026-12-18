@@ -77,6 +77,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         restoreSession()
+        // 복원을 다 마친 뒤에 표시해야 960 폭 창이 여럿이어도 모두 넓어진다
+        UserDefaults.standard.set(true, forKey: "frameMigrated2")
         launched = true
         let urls = pendingURLs
         pendingURLs = []
@@ -124,7 +126,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             w.setFrame(from: frame)
             // 예전 기본 크기(960×680)로 저장돼 있으면 한 번만 새 기본 크기로 넓혀 준다
             let migrated = UserDefaults.standard.bool(forKey: "frameMigrated2")
-            UserDefaults.standard.set(true, forKey: "frameMigrated2")
             if !migrated && abs(w.frame.width - 960) < 1 {
                 w.setContentSize(Style.defaultWindowSize())
                 w.center()

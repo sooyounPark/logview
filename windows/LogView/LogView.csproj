@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- 맥·리눅스에서도 컴파일 확인이 되게 -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AssemblyName>LogView</AssemblyName>
+    <RootNamespace>LogView</RootNamespace>
+    <StartupObject>LogView.Program</StartupObject>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.1.0</Version>
+    <Product>로그뷰</Product>
+    <Copyright>MIT License</Copyright>
+    <!-- WPF0001: 시스템 밝기 따라가는 테마(ThemeMode)가 아직 실험 기능이라는 안내 -->
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <SatelliteResourceLanguages>ko</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="AvalonEdit" Version="6.3.1.120" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="app.ico" />
+  </ItemGroup>
+</Project>
