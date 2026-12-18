@@ -122,8 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             host.addTabbedWindow(w, ordered: .above)
         } else if let frame {
             w.setFrame(from: frame)
-            // 예전 기본 크기(960×680)로 저장돼 있으면 새 기본 크기로 넓혀 준다
-            if abs(w.frame.width - 960) < 1 {
+            // 예전 기본 크기(960×680)로 저장돼 있으면 한 번만 새 기본 크기로 넓혀 준다
+            let migrated = UserDefaults.standard.bool(forKey: "frameMigrated2")
+            UserDefaults.standard.set(true, forKey: "frameMigrated2")
+            if !migrated && abs(w.frame.width - 960) < 1 {
                 w.setContentSize(Style.defaultWindowSize())
                 w.center()
             }

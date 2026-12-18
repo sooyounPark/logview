@@ -264,7 +264,8 @@ final class LinesView: NSView {
         let numH = ("8" as NSString).size(withAttributes: numAttrs).height
         let textX = gutter + 1
         let textClip = NSRect(x: textX, y: 0, width: max(0, w - textX), height: textHeight)
-        let findOpts: NSString.CompareOptions = ignoreCase ? [.caseInsensitive] : []
+        // 대소문자 무시는 찾기(LineIndex.foldASCII)와 똑같이 영문 A-Z만 접는다
+        let needle = ignoreCase ? foldASCII(highlight) : highlight
         let current = Style.currentMatch
         let other = Style.otherMatch
 
@@ -292,13 +293,14 @@ final class LinesView: NSView {
                 a.addAttribute(.foregroundColor, value: c, range: r)
             }
             if !highlight.isEmpty {
-                var r = ss.range(of: highlight, options: findOpts)
+                let hay = ignoreCase ? foldASCII(s) as NSString : ss
+                var r = hay.range(of: needle, options: .literal)
                 var first = n == currentMatchLine
                 while r.location != NSNotFound {
                     a.addAttributes(first ? current : other, range: r)
                     first = false
                     let next = NSMaxRange(r)
-                    r = ss.range(of: highlight, options: findOpts, range: NSRange(location: next, length: ss.length - next))
+                    r = hay.range(of: needle, options: .literal, range: NSRange(location: next, length: hay.length - next))
                 }
             }
             NSGraphicsContext.saveGraphicsState()
@@ -387,6 +389,12 @@ final class LinesView: NSView {
     }
 
     @objc func copy(_ sender: Any?) { onCopy?() }
+}
+
+/// 영문 대문자만 소문자로(UTF-16 길이 그대로라 범위를 원문에 그대로 쓸 수 있다)
+func foldASCII(_ s: String) -> String {
+    guard s.utf16.contains(where: { $0 >= 65 && $0 <= 90 }) else { return s }
+    return String(decoding: s.utf16.map { $0 >= 65 && $0 <= 90 ? $0 + 32 : $0 }, as: UTF16.self)
 }
 
 /// 큰 파일 전용 읽기 화면. 보이는 줄만 그때그때 읽는다.
@@ -519,7 +527,7 @@ final class LargeFileViewController: NSViewController, TabContent, MemoFindActio
         lines.onSelectionChange = { [weak self] in self?.updateStatus() }
         lines.onCopy = { [weak self] in self?.copySelection() }
         lines.onUserScroll = { [weak self] in self?.userScrolled() }
-        lines.ignoreCase = Prefs.ignoreCase
+        lines.ignoreCase = ignoreCaseActive
 
         let sep = NSBox(); sep.boxType = .separator; sep.translatesAutoresizingMaskIntoConstraints = false
 
@@ -763,9 +771,15 @@ final class LargeFileViewController: NSViewController, TabContent, MemoFindActio
         runSearch(forward: sender.selectedSegment == 1)
     }
 
+    /// 대소문자 무시는 영문 바이트가 늘 영문인 인코딩(UTF-8·Latin-1)에서만 쓴다.
+    /// CP949·Shift_JIS 둘째 바이트나 UTF-16 에서는 다른 글자를 같은 글자로 잘못 맞출 수 있다.
+    private var ignoreCaseActive: Bool {
+        Prefs.ignoreCase && [String.Encoding.utf8, .ascii, .isoLatin1, .windowsCP1252].contains(encoding)
+    }
+
     @objc private func toggleIgnoreCase(_ sender: Any?) {
         Prefs.ignoreCase.toggle()
-        lines.ignoreCase = Prefs.ignoreCase
+        lines.ignoreCase = ignoreCaseActive
     }
 
     /// Esc: 찾는 중이면 멈춘다
@@ -788,7 +802,7 @@ final class LargeFileViewController: NSViewController, TabContent, MemoFindActio
         let job = ScanJob()
         searchJob = job
         let idx = index
-        let ignore = Prefs.ignoreCase
+        let ignore = ignoreCaseActive
         var fwd: Int? = nil, bwd: Int? = nil
         if let c = lines.cursor, let r = idx.lineRange(c) {
             if forward { fwd = r.upperBound } else { bwd = r.lowerBound }
@@ -844,6 +858,7 @@ final class LargeFileViewController: NSViewController, TabContent, MemoFindActio
     @objc func reopenWithEncoding(_ sender: NSMenuItem) {
         guard sender.tag < TextCodec.choices.count else { return }
         encoding = TextCodec.choices[sender.tag].enc
+        lines.ignoreCase = ignoreCaseActive
         lines.invalidateLines()
         updateStatus()
     }
@@ -853,6 +868,7 @@ final class LargeFileViewController: NSViewController, TabContent, MemoFindActio
             item.state = item.tag < TextCodec.choices.count && TextCodec.choices[item.tag].enc == encoding ? .on : .off
         } else if item.action == #selector(toggleIgnoreCase(_:)) {
             item.state = Prefs.ignoreCase ? .on : .off
+            item.title = ignoreCaseActive || !Prefs.ignoreCase ? "대소문자 무시" : "대소문자 무시 (이 인코딩에서는 안 됨)"
         }
         return true
     }
