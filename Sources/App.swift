@@ -5,7 +5,7 @@ final class TabWindowController: NSWindowController, NSWindowDelegate {
 
     init(content: TabContent & NSViewController) {
         self.content = content
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 680),
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: Style.defaultWindowSize()),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
         w.contentViewController = content
@@ -122,11 +122,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             host.addTabbedWindow(w, ordered: .above)
         } else if let frame {
             w.setFrame(from: frame)
+            // 예전 기본 크기(960×680)로 저장돼 있으면 새 기본 크기로 넓혀 준다
+            if abs(w.frame.width - 960) < 1 {
+                w.setContentSize(Style.defaultWindowSize())
+                w.center()
+            }
         } else {
             w.center()
         }
         if show { w.makeKeyAndOrderFront(nil) } else { w.orderFront(nil) }
-        if let g = w.tabGroup, !g.isTabBarVisible { w.toggleTabBar(nil) }
+        DispatchQueue.main.async { self.tidyTabBars() }
         scheduleSessionSave()
         return c
     }
@@ -199,6 +204,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         c.content.didClosePermanently()
         controllers.removeAll { $0 === c }
         scheduleSessionSave()
+        DispatchQueue.main.async { self.tidyTabBars() }
+    }
+
+    /// 탭이 하나뿐인 창은 탭 막대를 숨기고(세로 공간 절약), 둘 이상이면 보인다
+    func tidyTabBars() {
+        for c in controllers {
+            guard let w = c.window, w.isVisible, let g = w.tabGroup else { continue }
+            let want = g.windows.count > 1
+            if g.isTabBarVisible != want { w.toggleTabBar(nil) }
+        }
     }
 
     // MARK: 세션(껐다 켜도 그대로)
@@ -268,9 +283,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func biggerFont(_ sender: Any?) { Prefs.fontSize += 1 }
     @objc func smallerFont(_ sender: Any?) { Prefs.fontSize -= 1 }
     @objc func resetFont(_ sender: Any?) { Prefs.fontSize = 13 }
+    @objc func toggleLevelColors(_ sender: Any?) { Prefs.levelColors.toggle() }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(toggleWrap(_:)) { item.state = Prefs.wrap ? .on : .off }
+        if item.action == #selector(toggleLevelColors(_:)) { item.state = Prefs.levelColors ? .on : .off }
         return true
     }
 }

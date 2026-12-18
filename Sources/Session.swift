@@ -101,6 +101,21 @@ enum Prefs {
         }
     }
 
+    /// ERROR·WARN 같은 로그 단계 단어에 글자색(기본 끔)
+    static var levelColors: Bool {
+        get { UserDefaults.standard.bool(forKey: "levelColors") }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "levelColors")
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
+    /// 대용량 보기 찾기에서 대소문자 무시(기본 끔)
+    static var ignoreCase: Bool {
+        get { UserDefaults.standard.bool(forKey: "ignoreCase") }
+        set { UserDefaults.standard.set(newValue, forKey: "ignoreCase") }
+    }
+
     static var font: NSFont { .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
 }
 
@@ -111,7 +126,7 @@ func fileMTime(_ url: URL) -> Date? {
 func askLineNumber(maxLine: Int) -> Int? {
     let a = NSAlert()
     a.messageText = "줄로 이동"
-    a.informativeText = "1 – \(max(1, maxLine).formatted())"
+    a.informativeText = "1부터 \(max(1, maxLine).formatted())까지"
     let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 220, height: 24))
     f.placeholderString = "줄 번호"
     a.accessoryView = f

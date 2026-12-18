@@ -6,6 +6,7 @@ final class LineNumberRuler: NSRulerView {
     private(set) var lineStarts: [Int] = [0]
     private var stale = true
     private var digits = 0
+    private var fontSizeUsed: CGFloat = 0
 
     init(textView: NSTextView, scrollView: NSScrollView) {
         self.textView = textView
@@ -42,11 +43,11 @@ final class LineNumberRuler: NSRulerView {
             pos += n
         }
         lineStarts = starts
-        let d = max(3, String(starts.count).count)
-        if d != digits {
+        let d = max(Style.gutterMinDigits, String(starts.count).count)
+        if d != digits || Prefs.fontSize != fontSizeUsed {
             digits = d
-            let w = ("8" as NSString).size(withAttributes: [.font: labelFont]).width
-            ruleThickness = ceil(CGFloat(d) * w + 14)
+            fontSizeUsed = Prefs.fontSize
+            ruleThickness = Style.gutterWidth(lines: starts.count)
         }
     }
 
@@ -71,7 +72,7 @@ final class LineNumberRuler: NSRulerView {
         return NSRange(location: start, length: max(0, end - start))
     }
 
-    private var labelFont: NSFont { .monospacedDigitSystemFont(ofSize: max(9, Prefs.fontSize - 2), weight: .regular) }
+    private var labelFont: NSFont { Style.gutterFont }
 
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
@@ -106,7 +107,7 @@ final class LineNumberRuler: NSRulerView {
             if i == selLine { a[.foregroundColor] = NSColor.secondaryLabelColor }
             let size = label.size(withAttributes: a)
             let fontH = tv.font.map { lm.defaultLineHeight(for: $0) } ?? size.height
-            label.draw(at: NSPoint(x: bounds.maxX - size.width - 7, y: y + (fontH - size.height) / 2), withAttributes: a)
+            label.draw(at: NSPoint(x: bounds.maxX - size.width - Style.gutterRightPad, y: y + (fontH - size.height) / 2), withAttributes: a)
             if start >= len { break }
             i += 1
         }
@@ -167,7 +168,7 @@ func openDroppedFiles(_ info: NSDraggingInfo) {
     DispatchQueue.main.async { for u in urls { AppDelegate.shared.openFile(u) } }
 }
 
-final class EditorViewController: NSViewController, TabContent, NSTextViewDelegate, MemoFindActions {
+final class EditorViewController: NSViewController, TabContent, NSTextViewDelegate, NSLayoutManagerDelegate, MemoFindActions {
     let tabID: String
     private(set) var fileURL: URL?
     var untitledName: String
@@ -184,7 +185,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
     private(set) var textView: NSTextView!
     private var scrollView: NSScrollView!
     private var ruler: LineNumberRuler!
-    private let status = NSTextField(labelWithString: "")
+    private let status = StatusBar(frame: .zero)
     private var bufferTimer: Timer?
     private var askingExternal = false
 
@@ -214,10 +215,11 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
     }
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 960, height: 680))
+        let root = NSView(frame: NSRect(origin: .zero, size: Style.defaultWindowSize()))
 
         let lm = NSLayoutManager()
         lm.allowsNonContiguousLayout = true
+        lm.delegate = self
         storage.addLayoutManager(lm)
         let tc = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
         tc.widthTracksTextView = true
@@ -241,7 +243,8 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         tv.isGrammarCheckingEnabled = false
         tv.isAutomaticLinkDetectionEnabled = false
         tv.smartInsertDeleteEnabled = false
-        tv.textContainerInset = NSSize(width: 6, height: 6)
+        // 줄 번호 칸 구분선에서 본문까지 Style.textLeftPad (글줄 안쪽 여백 5 포함)
+        tv.textContainerInset = NSSize(width: max(0, Style.textLeftPad - tc.lineFragmentPadding), height: 6)
         tv.drawsBackground = true
         tv.backgroundColor = .textBackgroundColor
         tv.textColor = .textColor
@@ -262,29 +265,19 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         sv.hasVerticalRuler = true
         sv.rulersVisible = true
 
-        let line = NSBox()
-        line.boxType = .separator
-        line.translatesAutoresizingMaskIntoConstraints = false
-        status.font = .systemFont(ofSize: 11)
-        status.textColor = .secondaryLabelColor
-        status.lineBreakMode = .byTruncatingTail
-        status.translatesAutoresizingMaskIntoConstraints = false
-
         root.addSubview(sv)
-        root.addSubview(line)
         root.addSubview(status)
         NSLayoutConstraint.activate([
             sv.topAnchor.constraint(equalTo: root.topAnchor),
             sv.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             sv.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            line.topAnchor.constraint(equalTo: sv.bottomAnchor),
-            line.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            status.topAnchor.constraint(equalTo: line.bottomAnchor, constant: 3),
-            status.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: root.trailingAnchor, constant: -10),
-            status.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -4),
+            status.topAnchor.constraint(equalTo: sv.bottomAnchor),
+            status.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
+        NotificationCenter.default.addObserver(self, selector: #selector(visibleAreaChanged),
+            name: NSView.boundsDidChangeNotification, object: sv.contentView)
         view = root
 
         applyPrefs()
@@ -306,6 +299,39 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         textView.typingAttributes[.font] = Prefs.font
         setWrap(Prefs.wrap)
         ruler.invalidate()
+        refreshLevelColors()
+    }
+
+    // 줄 사이 여유: 대용량 보기와 같은 값
+    func layoutManager(_ layoutManager: NSLayoutManager, lineSpacingAfterGlyphAt glyphIndex: Int,
+                       withProposedLineFragmentRect rect: NSRect) -> CGFloat { Style.lineGap }
+
+    @objc private func visibleAreaChanged() { refreshLevelColors() }
+
+    /// 보이는 부분만 ERROR·WARN 단어에 글자색(임시 속성이라 파일 내용에는 안 들어감)
+    private var coloredRange = NSRange(location: 0, length: 0)
+    private func refreshLevelColors() {
+        guard isViewLoaded, let lm = textView.layoutManager, let tc = textView.textContainer else { return }
+        let len = storage.length
+        if coloredRange.length > 0 {
+            // 편집으로 위치가 밀렸을 수 있어 전체에서 지운다(조각 수가 적어 가볍다)
+            lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: NSRange(location: 0, length: len))
+            coloredRange = NSRange(location: 0, length: 0)
+        }
+        guard Prefs.levelColors, len > 0 else { return }
+        let glyphs = lm.glyphRange(forBoundingRect: textView.visibleRect, in: tc)
+        let chars = lm.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let s = storage.string as NSString
+        var i = ruler.line(forChar: chars.location)
+        let starts = ruler.lineStarts
+        while i < starts.count, starts[i] <= NSMaxRange(chars) {
+            let r = ruler.rangeOfLine(i)
+            if r.length > 0, let (hit, color) = Style.levelRange(in: s.substring(with: NSRange(location: r.location, length: min(r.length, 200))) as NSString) {
+                lm.addTemporaryAttribute(.foregroundColor, value: color, forCharacterRange: NSRange(location: r.location + hit.location, length: hit.length))
+            }
+            i += 1
+        }
+        coloredRange = chars
     }
 
     private func setWrap(_ on: Bool) {
@@ -333,6 +359,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         isDirty = fileURL != nil ? true : !textView.string.isEmpty
         ruler.invalidate()
         updateStatus()
+        refreshLevelColors()
         bufferTimer?.invalidate()
         bufferTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
             self?.flushBuffer(sync: false)
@@ -367,7 +394,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         parts.append(TextCodec.name(encoding) + (bom ? " (BOM)" : ""))
         parts.append(lineEnding.label)
         parts.append(isDirty ? "수정됨 · 자동 보관 중" : "저장됨")
-        status.stringValue = parts.joined(separator: "  ·  ")
+        status.set(parts)
     }
 
     func makeState() -> TabState {
@@ -486,6 +513,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         ruler.invalidate()
         textView.setSelectedRange(NSRange(location: min(sel, (dec.text as NSString).length), length: 0))
         updateStatus()
+        refreshLevelColors()
     }
 
     @objc func revertDocumentToSaved(_ sender: Any?) {

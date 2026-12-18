@@ -212,14 +212,25 @@ final class LineIndex {
 
     // MARK: 검색
 
-    private func findFirst(_ needle: Data, from: Int, to: Int, cancel: () -> Bool) -> Int? {
+    /// 대소문자 무시: 영문 대문자만 소문자로 바꾼다(한글 등은 그대로라 바이트 위치가 안 바뀜)
+    static func foldASCII(_ d: Data) -> Data {
+        var out = d
+        out.withUnsafeMutableBytes { raw in
+            let p = raw.bindMemory(to: UInt8.self)
+            for i in 0..<p.count where p[i] >= 65 && p[i] <= 90 { p[i] += 32 }
+        }
+        return out
+    }
+
+    private func findFirst(_ needle: Data, from: Int, to: Int, fold: Bool, cancel: () -> Bool) -> Int? {
         let nlen = needle.count
         guard nlen > 0 else { return nil }
         var pos = from
         while pos + nlen <= to {
             if cancel() { return nil }
             let want = min(LineIndex.chunk, to - pos)
-            let data = reader.read(pos, want)
+            let raw0 = reader.read(pos, want)
+            let data = fold ? LineIndex.foldASCII(raw0) : raw0
             if data.count < nlen { return nil }
             let hit: Int? = data.withUnsafeBytes { raw in
                 needle.withUnsafeBytes { nd in
@@ -234,7 +245,7 @@ final class LineIndex {
         return nil
     }
 
-    private func findLast(_ needle: Data, from: Int, to: Int, cancel: () -> Bool) -> Int? {
+    private func findLast(_ needle: Data, from: Int, to: Int, fold: Bool, cancel: () -> Bool) -> Int? {
         // 끝에서부터 덩어리 단위로 거꾸로 훑는다
         let nlen = needle.count
         guard nlen > 0 else { return nil }
@@ -242,7 +253,8 @@ final class LineIndex {
         while end - from >= nlen {
             if cancel() { return nil }
             let start = max(from, end - LineIndex.chunk)
-            let data = reader.read(start, end - start)
+            let raw0 = reader.read(start, end - start)
+            let data = fold ? LineIndex.foldASCII(raw0) : raw0
             if data.count < nlen { return nil }
             let hit: Int? = data.withUnsafeBytes { raw in
                 needle.withUnsafeBytes { nd in
@@ -265,16 +277,18 @@ final class LineIndex {
     }
 
     /// (바이트 위치, 처음/끝으로 돌아가서 찾았는지)
-    func search(_ needle: Data, forwardFrom: Int?, backwardFrom: Int?, cancel: () -> Bool) -> (Int, Bool)? {
+    func search(_ needle0: Data, forwardFrom: Int?, backwardFrom: Int?, ignoreCase: Bool = false, cancel: () -> Bool) -> (Int, Bool)? {
         let size = reader.size
+        let fold = ignoreCase && needle0.contains(where: { $0 >= 65 && $0 <= 90 || $0 >= 97 && $0 <= 122 })
+        let needle = fold ? LineIndex.foldASCII(needle0) : needle0
         if let f = forwardFrom {
-            if let h = findFirst(needle, from: f, to: size, cancel: cancel) { return (h, false) }
-            if let h = findFirst(needle, from: 0, to: min(size, f + needle.count - 1), cancel: cancel) { return (h, true) }
+            if let h = findFirst(needle, from: f, to: size, fold: fold, cancel: cancel) { return (h, false) }
+            if let h = findFirst(needle, from: 0, to: min(size, f + needle.count - 1), fold: fold, cancel: cancel) { return (h, true) }
             return nil
         }
         let b = backwardFrom ?? size
-        if let h = findLast(needle, from: 0, to: b, cancel: cancel) { return (h, false) }
-        if let h = findLast(needle, from: max(0, b - needle.count + 1), to: size, cancel: cancel) { return (h, true) }
+        if let h = findLast(needle, from: 0, to: b, fold: fold, cancel: cancel) { return (h, false) }
+        if let h = findLast(needle, from: max(0, b - needle.count + 1), to: size, fold: fold, cancel: cancel) { return (h, true) }
         return nil
     }
 }

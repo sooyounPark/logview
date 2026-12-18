@@ -72,6 +72,7 @@ enum MainMenu {
 
         main.addItem(menu("보기", [
             item("자동 줄 바꿈", #selector(AppDelegate.toggleWrap(_:)), "w", [.command, .option]),
+            item("로그 단계 색 (ERROR·WARN)", #selector(AppDelegate.toggleLevelColors(_:))),
             .separator(),
             item("글자 크게", #selector(AppDelegate.biggerFont(_:)), "+"),
             item("글자 작게", #selector(AppDelegate.smallerFont(_:)), "-"),
