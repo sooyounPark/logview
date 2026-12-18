@@ -22,7 +22,7 @@ cat > "$STAGE/처음 열 때 읽어 주세요.txt" <<'TXT'
 TXT
 OUT="dist/LogView-$VER-mac.dmg"
 rm -f "$OUT"
-hdiutil create -volname "로그뷰 $VER" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT" >/dev/null 2>&1
+hdiutil create -volname "로그뷰 $VER" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$OUT" >/dev/null   # 실패 이유(stderr)는 남긴다
 # 남겨 두면 macOS가 같은 앱으로 등록해서 "로그뷰로 열기"가 이 사본을 열 수 있다
 rm -rf "$STAGE"
 echo "맥 설치 파일: $OUT"
