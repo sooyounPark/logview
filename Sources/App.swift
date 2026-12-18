@@ -147,9 +147,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return "새 문서 \(n)"
     }
 
-    @objc func newUntitled(_ sender: Any?) {
+    @objc func newUntitled(_ sender: Any?) { newUntitled(in: nil) }
+
+    /// 새 문서. 폴더를 주면 저장할 때 그 폴더를 먼저 보여 준다.
+    func newUntitled(in dir: URL?) {
+        // 빈 새 문서 하나만 있으면 새로 만들지 않고 그걸 쓴다
+        if dir != nil, controllers.count == 1, let c = controllers.first,
+           let e = c.content as? EditorViewController, e.fileURL == nil, !e.isDirty {
+            e.saveDirectory = dir
+            c.window?.makeKeyAndOrderFront(nil)
+            return
+        }
         let e = EditorViewController(tabID: UUID().uuidString, fileURL: nil, untitledName: nextUntitledName(), text: "",
                                      encoding: .utf8, bom: false, lineEnding: .lf, dirty: false, selection: 0)
+        e.saveDirectory = dir
         add(e, after: nil)
     }
 
@@ -166,6 +177,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func openFile(_ url: URL) {
         let path = url.standardizedFileURL.path
+        // 폴더를 받으면(Orca 등의 "Open in") 그 폴더에 저장할 새 문서를 연다
+        var isDir: ObjCBool = false
+        if FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+            newUntitled(in: url.standardizedFileURL)
+            return
+        }
         if let existing = controllers.first(where: { $0.content.fileURL?.standardizedFileURL.path == path }) {
             existing.window?.makeKeyAndOrderFront(nil)
             return
@@ -243,9 +260,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return LargeFileViewController(url: url, tabID: t.id, topLine: t.topLine, encoding: enc)
         }
         if t.dirty, let text = SessionStore.shared.readBuffer(t.id) {
-            return EditorViewController(tabID: t.id, fileURL: url, untitledName: t.untitledName ?? "새 문서", text: text,
+            let e = EditorViewController(tabID: t.id, fileURL: url, untitledName: t.untitledName ?? "새 문서", text: text,
                                         encoding: enc, bom: t.bom, lineEnding: LineEnding(rawValue: t.lineEnding) ?? .lf,
                                         dirty: true, selection: t.selection)
+            e.saveDirectory = t.saveDir.map { URL(fileURLWithPath: $0) }
+            return e
         }
         guard let url else { return nil }
         return loadContent(url: url, tabID: t.id, selection: t.selection, topLine: t.topLine, encoding: enc)

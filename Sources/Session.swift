@@ -11,6 +11,8 @@ struct TabState: Codable {
     var selection: Int
     var topLine: Int
     var large: Bool
+    /// 아직 저장 안 한 새 문서를 저장할 폴더(폴더를 "로그뷰로 열기" 했을 때)
+    var saveDir: String? = nil
 }
 
 struct SessionState: Codable {

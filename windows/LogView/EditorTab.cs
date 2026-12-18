@@ -65,6 +65,11 @@ public sealed class EditorTab : ITab
     public string TabId { get; }
     public string? FilePath { get; private set; }
     public string UntitledName { get; }
+    string? _saveDir;
+    /// 새 문서를 저장할 때 처음 보여 줄 폴더
+    public string? SaveDir { get => _saveDir; set { _saveDir = value; TitleChanged?.Invoke(); } }
+    public string? Subtitle => FilePath != null ? System.IO.Path.GetDirectoryName(FilePath)
+        : SaveDir != null ? "저장할 곳 " + SaveDir : null;
     public int CodePage { get; private set; }
     bool _bom;
     LineEnding _lineEnding;
@@ -191,6 +196,7 @@ public sealed class EditorTab : ITab
     {
         Id = TabId, Path = FilePath, UntitledName = FilePath == null ? UntitledName : null, Dirty = IsDirty,
         CodePage = CodePage, Bom = _bom, LineEnding = _lineEnding, Selection = _editor.TextArea.Caret.Offset, Large = false,
+        SaveDir = FilePath == null ? SaveDir : null,
     };
 
     public void FlushBuffer(bool sync)
@@ -211,7 +217,7 @@ public sealed class EditorTab : ITab
             FileName = FilePath != null ? Path.GetFileName(FilePath) : UntitledName + ".txt",
             Filter = "모든 파일 (*.*)|*.*|텍스트 (*.txt)|*.txt",
         };
-        if (FilePath != null) d.InitialDirectory = Path.GetDirectoryName(FilePath);
+        if ((FilePath != null ? Path.GetDirectoryName(FilePath) : SaveDir) is string dir) d.InitialDirectory = dir;
         if (d.ShowDialog(MainWindow.Instance) != true) return false;
         if (!Write(d.FileName)) return false;
         FilePath = d.FileName;

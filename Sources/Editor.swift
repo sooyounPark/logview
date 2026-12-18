@@ -172,6 +172,8 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
     let tabID: String
     private(set) var fileURL: URL?
     var untitledName: String
+    /// 새 문서를 저장할 때 처음 보여 줄 폴더
+    var saveDirectory: URL? { didSet { onTitleChange?() } }
     var encoding: String.Encoding
     var bom: Bool
     var lineEnding: LineEnding
@@ -211,7 +213,9 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
     var displayName: String { fileURL?.lastPathComponent ?? untitledName }
 
     var subtitle: String {
-        fileURL.map { ($0.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath } ?? "저장 안 한 새 문서"
+        if let f = fileURL { return (f.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath }
+        if let d = saveDirectory { return "저장 안 한 새 문서 · 저장할 곳 " + (d.path as NSString).abbreviatingWithTildeInPath }
+        return "저장 안 한 새 문서"
     }
 
     override func loadView() {
@@ -401,7 +405,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
         TabState(id: tabID, path: fileURL?.path, untitledName: fileURL == nil ? untitledName : nil, dirty: isDirty,
                  encoding: encoding.rawValue, bom: bom, lineEnding: lineEnding.rawValue,
                  selection: isViewLoaded ? textView.selectedRange().location : initialSelection,
-                 topLine: 0, large: false)
+                 topLine: 0, large: false, saveDir: fileURL == nil ? saveDirectory?.path : nil)
     }
 
     // MARK: 저장
@@ -417,7 +421,7 @@ final class EditorViewController: NSViewController, TabContent, NSTextViewDelega
     func saveAs() -> Bool {
         let p = NSSavePanel()
         p.nameFieldStringValue = fileURL?.lastPathComponent ?? untitledName + ".txt"
-        if let d = fileURL?.deletingLastPathComponent() { p.directoryURL = d }
+        if let d = fileURL?.deletingLastPathComponent() ?? saveDirectory { p.directoryURL = d }
         p.isExtensionHidden = false
         guard p.runModal() == .OK, let url = p.url else { return false }
         guard write(to: url) else { return false }

@@ -52,7 +52,7 @@
 
 ### 다른 프로그램의 "Open in" 메뉴에 넣기 (Orca 등)
 
-Orca: 설정 > Open in menu > **Custom app** 에서 이름 `로그뷰`, 명령은 아래처럼 넣으면 파일 탐색기 오른쪽 클릭 > Open in > 로그뷰 로 열립니다. 로그뷰가 떠 있으면 그 창에 탭으로 열립니다.
+Orca: 설정 > Open in menu > **Custom app** 에서 이름 `로그뷰`, 명령은 아래처럼 넣으면 파일 탐색기 오른쪽 클릭 > Open in > 로그뷰 로 열립니다. 로그뷰가 떠 있으면 그 창에 탭으로 열립니다. 폴더를 이렇게 열면 그 폴더에 저장할 새 문서가 열립니다(⌘S/Ctrl+S 하면 그 폴더가 먼저 보임).
 
 - 맥: `open -a "/Applications/로그뷰.app"`
 - 윈도우: `%LOCALAPPDATA%\Programs\LogView\LogView.exe` 를 펼친 전체 경로(예: `C:\Users\<이름>\AppData\Local\Programs\LogView\LogView.exe`)

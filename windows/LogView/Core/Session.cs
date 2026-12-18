@@ -21,6 +21,8 @@ public sealed class TabState
     public int Selection { get; set; }
     public int TopLine { get; set; }
     public bool Large { get; set; }
+    /// 아직 저장 안 한 새 문서를 저장할 폴더(폴더를 "로그뷰로 열기" 했을 때)
+    public string? SaveDir { get; set; }
 }
 
 public sealed class SessionState

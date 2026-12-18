@@ -201,7 +201,7 @@ public sealed class MainWindow : Window
         void Update()
         {
             title.Text = tab.DisplayName + (tab.IsDirty ? " *" : "");
-            item.ToolTip = tab.FilePath ?? "저장 안 한 새 문서";
+            item.ToolTip = tab.FilePath ?? (tab is EditorTab { SaveDir: string d } ? "저장 안 한 새 문서, 저장할 곳 " + d : "저장 안 한 새 문서");
             RefreshTitle();
             ScheduleSessionSave();
         }
@@ -223,7 +223,8 @@ public sealed class MainWindow : Window
     void RefreshTitle()
     {
         var t = Current;
-        Title = t == null ? "로그뷰" : $"{t.DisplayName}{(t.IsDirty ? " *" : "")} - {(t.FilePath != null ? Path.GetDirectoryName(t.FilePath) + " - " : "")}로그뷰";
+        var sub = t is EditorTab e ? e.Subtitle : t?.FilePath != null ? Path.GetDirectoryName(t.FilePath) : null;
+        Title = t == null ? "로그뷰" : $"{t.DisplayName}{(t.IsDirty ? " *" : "")} - {(sub != null ? sub + " - " : "")}로그뷰";
     }
 
     string NextUntitled()
@@ -235,7 +236,20 @@ public sealed class MainWindow : Window
         return $"새 문서 {n}";
     }
 
-    public void NewTab() => Add(new EditorTab(Guid.NewGuid().ToString(), null, NextUntitled(), "", TextCodec.Utf8, false, LineEnding.CRLF, false, 0));
+    public void NewTab() => NewTab(null);
+
+    /// 새 문서. 폴더를 주면 저장할 때 그 폴더를 먼저 보여 준다.
+    public void NewTab(string? dir)
+    {
+        // 빈 새 문서 하나만 있으면 새로 만들지 않고 그걸 쓴다
+        if (dir != null && _open.Count == 1 && _open[0].Tab is EditorTab { FilePath: null, IsDirty: false } blank)
+        {
+            blank.SaveDir = dir;
+            _tabs.SelectedItem = _open[0].Item;
+            return;
+        }
+        Add(new EditorTab(Guid.NewGuid().ToString(), null, NextUntitled(), "", TextCodec.Utf8, false, LineEnding.CRLF, false, 0) { SaveDir = dir });
+    }
 
     void OpenDialog()
     {
@@ -259,7 +273,8 @@ public sealed class MainWindow : Window
         try { full = Path.GetFullPath(path); } catch { return; }
         var existing = _open.FirstOrDefault(o => o.Tab.FilePath != null && string.Equals(o.Tab.FilePath, full, StringComparison.OrdinalIgnoreCase));
         if (existing.Tab != null) { _tabs.SelectedItem = existing.Item; return; }
-        if (Directory.Exists(full)) return;
+        // 폴더를 받으면(Orca 등의 "Open in") 그 폴더에 저장할 새 문서를 연다
+        if (Directory.Exists(full)) { NewTab(full); return; }
         var tab = LoadContent(full, Guid.NewGuid().ToString(), 0, 0, null);
         if (tab == null) { Ui.Error("파일을 열 수 없습니다", full); return; }
         // 빈 새 문서 하나만 있으면 그 자리를 대신한다
@@ -387,7 +402,7 @@ public sealed class MainWindow : Window
     {
         if (t.Large) return t.Path == null ? null : LargeTab.Open(t.Id, t.Path, t.TopLine, t.CodePage);
         if (t.Dirty && SessionStore.Shared.ReadBuffer(t.Id) is string text)
-            return new EditorTab(t.Id, t.Path, t.UntitledName ?? "새 문서", text, t.CodePage, t.Bom, t.LineEnding, true, t.Selection);
+            return new EditorTab(t.Id, t.Path, t.UntitledName ?? "새 문서", text, t.CodePage, t.Bom, t.LineEnding, true, t.Selection) { SaveDir = t.SaveDir };
         return t.Path == null ? null : LoadContent(t.Path, t.Id, t.Selection, t.TopLine, t.CodePage);
     }
 
