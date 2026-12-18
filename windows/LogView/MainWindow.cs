@@ -291,7 +291,9 @@ public sealed class MainWindow : Window
     static ITab? LoadContent(string path, string tabId, int selection, int topLine, int? codePage)
     {
         if (!File.Exists(path)) return null;
-        if (ImageTab.Handles(path) && ImageTab.Open(tabId, path) is ImageTab img) return img;
+        // 아주 큰 그림은 통째로 풀면 창이 멈추므로 예전처럼 대용량 보기로 보낸다
+        try { if (ImageTab.Handles(path) && new FileInfo(path).Length <= LargeThreshold && ImageTab.Open(tabId, path) is ImageTab img) return img; }
+        catch { }
         long size;
         bool binary = false;
         try

@@ -81,13 +81,46 @@ public sealed class ImageTab : ITab
             var fi = new FileInfo(FilePath!);
             _size = fi.Length;
             _modified = fi.LastWriteTimeUtc;
-            _pw = bmp.PixelWidth;
-            _ph = bmp.PixelHeight;
-            _image.Source = bmp;
+            BitmapSource src = Orient(bmp, ReadOrientation(FilePath!));
+            if (!src.IsFrozen) src.Freeze();
+            _pw = src.PixelWidth;
+            _ph = src.PixelHeight;
+            _image.Source = src;
             Apply();
             return true;
         }
         catch { return false; }
+    }
+
+    /// JPEG 등의 EXIF 회전 값(1~8). 없으면 1. 휴대폰 사진이 옆으로 눕지 않게 쓴다.
+    static int ReadOrientation(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var frame = BitmapFrame.Create(fs, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            if (frame.Metadata is BitmapMetadata md)
+                foreach (var q in new[] { "/app1/ifd/{ushort=274}", "/ifd/{ushort=274}" })
+                    if (md.ContainsQuery(q) && md.GetQuery(q) is ushort o) return o;
+        }
+        catch { }
+        return 1;
+    }
+
+    static BitmapSource Orient(BitmapSource src, int o)
+    {
+        Transform? t = o switch
+        {
+            2 => new ScaleTransform(-1, 1),
+            3 => new RotateTransform(180),
+            4 => new ScaleTransform(1, -1),
+            5 => new TransformGroup { Children = { new RotateTransform(90), new ScaleTransform(-1, 1) } },
+            6 => new RotateTransform(90),
+            7 => new TransformGroup { Children = { new RotateTransform(270), new ScaleTransform(-1, 1) } },
+            8 => new RotateTransform(270),
+            _ => null,
+        };
+        return t == null ? src : new TransformedBitmap(src, t);
     }
 
     void ApplyTheme() => _scroll.Background = Theme.Bar;

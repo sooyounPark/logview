@@ -218,7 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
         let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
-        if ImageViewController.handles(url), let img = ImageViewController(url: url, tabID: tabID) { return img }
+        // 아주 큰 그림은 통째로 풀면 창이 멈추므로 예전처럼 대용량 보기로 보낸다
+        if size <= AppDelegate.largeThreshold, ImageViewController.handles(url), let img = ImageViewController(url: url, tabID: tabID) { return img }
         var binary = false
         if size <= AppDelegate.largeThreshold, let h = FileHandle(forReadingAtPath: url.path) {
             binary = TextCodec.looksBinary(h.readData(ofLength: 8192))
