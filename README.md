@@ -32,6 +32,9 @@
 - 탭, 줄 번호, 찾기·바꾸기, 줄로 이동, 자동 줄 바꿈 켜고 끄기, 글자 크기 조절.
 - 창에 파일을 끌어다 놓으면 새 탭으로 열립니다.
 
+**그림**
+- png·jpg·gif·bmp·tiff·heic 같은 그림 파일은 글자 대신 그림으로 보여 줍니다. 처음에는 창에 맞춰 보이고, 확대·축소 단축키(맥 ⌘+ ⌘- ⌘0, 윈도우 Ctrl+휠·Ctrl± Ctrl+0)로 크기를 바꿉니다. svg는 글자 편집기로 엽니다.
+
 ## 설치
 
 [Releases](https://github.com/sooyounPark/logview/releases) 에서 받습니다.

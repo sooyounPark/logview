@@ -3,7 +3,7 @@
 ; 빌드: iscc /DAppVersion=1.1.0 /DSourceExe=..\build\win-x64\LogView.exe installer.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.1.1"
+  #define AppVersion "1.1.2"
 #endif
 #ifndef SourceExe
   #define SourceExe "..\build\win-x64\LogView.exe"

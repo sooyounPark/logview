@@ -246,7 +246,8 @@ public sealed class LinesView : Grid
                 {
                     var g = ft.BuildHighlightGeometry(origin, at, needle.Length);
                     if (g != null) dc.DrawGeometry(first ? Theme.CurrentMatch : Theme.OtherMatch, null, g);
-                    if (first) ft.SetForegroundBrush(Theme.CurrentMatchText, at, needle.Length);
+                    // 로그 단계 색 위에 겹쳐도 읽히도록 나머지 일치는 기본 글자색으로
+                    ft.SetForegroundBrush(first ? Theme.CurrentMatchText : Theme.Foreground, at, needle.Length);
                     first = false;
                     at = hay.IndexOf(needle, at + needle.Length, StringComparison.Ordinal);
                 }
@@ -552,7 +553,7 @@ public sealed class LargeTab : ITab
         _status.Set(parts.ToArray());
     }
 
-    static string FormatSize(long b) => b switch
+    internal static string FormatSize(long b) => b switch
     {
         < 1024 => $"{b}바이트",
         < 1024 * 1024 => $"{b / 1024.0:0.#}KB",

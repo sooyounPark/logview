@@ -116,9 +116,9 @@ public sealed class MainWindow : Window
         view.Items.Add(_wrapItem = Item("자동 줄 바꿈", () => Prefs.Wrap = !Prefs.Wrap, "Alt+Z"));
         view.Items.Add(_levelItem = Item("로그 단계 색 (ERROR·WARN)", () => { Prefs.LevelColors = !Prefs.LevelColors; }));
         view.Items.Add(new Separator());
-        view.Items.Add(Item("글자 크게", () => Prefs.FontSize += 1, "Ctrl++"));
-        view.Items.Add(Item("글자 작게", () => Prefs.FontSize -= 1, "Ctrl+-"));
-        view.Items.Add(Item("기본 크기", () => Prefs.FontSize = 13, "Ctrl+0"));
+        view.Items.Add(Item("글자 크게", ZoomIn, "Ctrl++"));
+        view.Items.Add(Item("글자 작게", ZoomOut, "Ctrl+-"));
+        view.Items.Add(Item("기본 크기", ZoomReset, "Ctrl+0"));
         view.SubmenuOpened += (_, _) => { _wrapItem.IsChecked = Prefs.Wrap; _levelItem.IsChecked = Prefs.LevelColors; };
 
         var enc = new MenuItem { Header = "인코딩(_N)" };
@@ -171,15 +171,20 @@ public sealed class MainWindow : Window
             (Key.F3, false, true, false) => () => Current?.FindPrevious(),
             (Key.G, true, false, false) => () => Current?.GoToLine(),
             (Key.Z, false, false, true) => () => Prefs.Wrap = !Prefs.Wrap,
-            (Key.OemPlus or Key.Add, true, _, false) => () => Prefs.FontSize += 1,
-            (Key.OemMinus or Key.Subtract, true, false, false) => () => Prefs.FontSize -= 1,
-            (Key.D0 or Key.NumPad0, true, false, false) => () => Prefs.FontSize = 13,
+            (Key.OemPlus or Key.Add, true, _, false) => ZoomIn,
+            (Key.OemMinus or Key.Subtract, true, false, false) => ZoomOut,
+            (Key.D0 or Key.NumPad0, true, false, false) => ZoomReset,
             _ => null,
         };
         if (act == null) return;
         e.Handled = true;
         act();
     }
+
+    // 그림 탭에서는 글자 크기 대신 그림 배율을 바꾼다
+    void ZoomIn() { if (Current is ImageTab i) i.ZoomIn(); else Prefs.FontSize += 1; }
+    void ZoomOut() { if (Current is ImageTab i) i.ZoomOut(); else Prefs.FontSize -= 1; }
+    void ZoomReset() { if (Current is ImageTab i) i.ZoomReset(); else Prefs.FontSize = 13; }
 
     // 탭
 
@@ -286,6 +291,7 @@ public sealed class MainWindow : Window
     static ITab? LoadContent(string path, string tabId, int selection, int topLine, int? codePage)
     {
         if (!File.Exists(path)) return null;
+        if (ImageTab.Handles(path) && ImageTab.Open(tabId, path) is ImageTab img) return img;
         long size;
         bool binary = false;
         try

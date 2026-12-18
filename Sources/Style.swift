@@ -25,7 +25,8 @@ enum Style {
         [.backgroundColor: NSColor.findHighlightColor, .foregroundColor: NSColor.black]
     }
     static var otherMatch: [NSAttributedString.Key: Any] {
-        [.backgroundColor: NSColor.findHighlightColor.withAlphaComponent(0.38)]
+        // 로그 단계 색(빨강·주황) 위에 겹쳐도 읽히도록 글자색은 기본색으로 되돌린다
+        [.backgroundColor: NSColor.findHighlightColor.withAlphaComponent(0.38), .foregroundColor: NSColor.textColor]
     }
 
     // 로그 단계 글자색(보기 > 로그 단계 색, 기본 끔)

@@ -63,6 +63,8 @@ final class LinesView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    // macOS 14부터 기본값이 false라 마지막 줄 번호가 아래 상태 표시줄까지 그려졌다
+    override var clipsToBounds: Bool { get { true } set {} }
     override var acceptsFirstResponder: Bool { true }
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
@@ -269,6 +271,8 @@ final class LinesView: NSView {
         let current = Style.currentMatch
         let other = Style.otherMatch
 
+        NSGraphicsContext.saveGraphicsState()
+        NSRect(x: 0, y: 0, width: w, height: textHeight).clip()
         for i in 0...visibleRows {
             let n = topLine + i
             if n >= lineCount { break }
@@ -308,6 +312,7 @@ final class LinesView: NSView {
             a.draw(at: NSPoint(x: textX + Style.textLeftPad - xOffset, y: y + floor(Style.lineGap / 2)))
             NSGraphicsContext.restoreGraphicsState()
         }
+        NSGraphicsContext.restoreGraphicsState()
         if hShown {
             // 오른쪽 아래 모서리
             NSColor.windowBackgroundColor.setFill()
