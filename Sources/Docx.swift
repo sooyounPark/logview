@@ -41,7 +41,9 @@ final class DocxDocument {
     init(url: URL) throws {
         source = url
         let data = try Self.unzipEntry(url, "word/document.xml")
-        // 정상 Word 문서에는 DTD 가 없다. DTD 가 있으면(외부 개체·개체 폭탄 공격) 파싱 전에 거절
+        // 정상 Word 문서에는 DTD 가 없다. DTD 가 있으면(외부 개체·개체 폭탄 공격) 파싱 전에 거절.
+        // 다른 인코딩(UTF-16 등)으로 검사를 피하지 못하게 UTF-8 만 받는다
+        guard !data.contains(0), Self.declaresUTF8(data) else { throw DocxError.unreadable("UTF-8 이 아닌 문서는 열지 않습니다") }
         if data.range(of: Data("<!DOCTYPE".utf8)) != nil || data.range(of: Data("<!ENTITY".utf8)) != nil {
             throw DocxError.unreadable("DTD 가 들어 있는 문서는 열지 않습니다")
         }
@@ -52,6 +54,18 @@ final class DocxDocument {
     }
 
     // MARK: 압축(zip) - 시스템 unzip·zip 사용
+
+    /// XML 선언에 인코딩이 없거나 UTF-8 이면 참
+    static func declaresUTF8(_ data: Data) -> Bool {
+        var head = data.prefix(300)
+        if head.starts(with: [0xEF, 0xBB, 0xBF]) { head = head.dropFirst(3) }
+        guard let s = String(data: head, encoding: .utf8) ?? String(data: head.prefix(200), encoding: .ascii) else { return false }
+        guard s.hasPrefix("<?xml"), let end = s.range(of: "?>") else { return !s.hasPrefix("<?xml") }
+        let decl = s[..<end.lowerBound].lowercased()
+        guard let r = decl.range(of: "encoding") else { return true }
+        let rest = decl[r.upperBound...].drop { $0 == " " || $0 == "=" || $0 == "\"" || $0 == "'" }
+        return rest.hasPrefix("utf-8") || rest.hasPrefix("utf8")
+    }
 
     /// 풀었을 때 이보다 크면 비정상 파일(압축 폭탄)로 보고 멈춘다
     static let maxEntryBytes = 256 << 20
