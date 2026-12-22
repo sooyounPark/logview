@@ -9,13 +9,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 if [ -n "$UNIVERSAL" ]; then
   for arch in arm64 x86_64; do
     swiftc -O -swift-version 5 -target $arch-apple-macos14.0 \
-      -o build/Memopad-$arch Sources/*.swift -framework AppKit
+      -o build/Memopad-$arch Sources/*.swift -framework AppKit -framework Quartz
   done
   lipo -create build/Memopad-arm64 build/Memopad-x86_64 -output "$APP/Contents/MacOS/Memopad"
   rm -f build/Memopad-arm64 build/Memopad-x86_64
 else
   swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-    -o "$APP/Contents/MacOS/Memopad" Sources/*.swift -framework AppKit
+    -o "$APP/Contents/MacOS/Memopad" Sources/*.swift -framework AppKit -framework Quartz
 fi
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 [ -f Resources/AppIcon.icns ] && cp Resources/AppIcon.icns "$APP/Contents/Resources/"

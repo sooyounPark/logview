@@ -218,6 +218,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
               let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
         let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        // 오피스 문서는 크기와 관계없이 macOS 미리 보기로 (Quick Look 이 알아서 나눠 읽음)
+        if OfficeViewController.handles(url), let doc = OfficeViewController(url: url, tabID: tabID) { return doc }
         // 아주 큰 그림은 통째로 풀면 창이 멈추므로 예전처럼 대용량 보기로 보낸다
         if size <= AppDelegate.largeThreshold, ImageViewController.handles(url), let img = ImageViewController(url: url, tabID: tabID) { return img }
         var binary = false
