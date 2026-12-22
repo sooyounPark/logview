@@ -74,7 +74,9 @@ final class SessionStore {
         let dir = buffers
         q.async {
             let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-            for f in files where f.hasSuffix(".txt") && !keep.contains(String(f.dropLast(4))) {
+            for f in files {
+                let id = f.hasSuffix(".txt") ? String(f.dropLast(4)) : f.hasSuffix(".docx") ? String(f.dropLast(5)) : nil
+                guard let id, !keep.contains(id) else { continue }
                 try? FileManager.default.removeItem(at: dir.appendingPathComponent(f))
             }
         }
