@@ -53,15 +53,36 @@ final class DocxDocument {
 
     // MARK: 압축(zip) - 시스템 unzip·zip 사용
 
+    /// 풀었을 때 이보다 크면 비정상 파일(압축 폭탄)로 보고 멈춘다
+    static let maxEntryBytes = 256 << 20
+
     static func unzipEntry(_ url: URL, _ entry: String) throws -> Data {
+        // unzip 은 파일 이름의 [ ] * ? 를 와일드카드로 읽는다 → 고정 이름의 링크를 만들어 넘긴다
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("logview-docx-" + UUID().uuidString)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        let link = work.appendingPathComponent("in.zip")
+        try fm.createSymbolicLink(at: link, withDestinationURL: url)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-        p.arguments = ["-p", url.path, entry]
+        p.arguments = ["-p", link.path, entry]
         let out = Pipe()
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
         try p.run()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
+        var data = Data()
+        let h = out.fileHandleForReading
+        while true {
+            let chunk = h.availableData
+            if chunk.isEmpty { break }
+            data.append(chunk)
+            if data.count > maxEntryBytes {
+                p.terminate()
+                p.waitUntilExit()
+                throw DocxError.unreadable("문서 내용이 비정상적으로 큽니다")
+            }
+        }
         p.waitUntilExit()
         guard p.terminationStatus == 0, !data.isEmpty else { throw DocxError.unreadable("word/document.xml 이 없습니다") }
         return data
