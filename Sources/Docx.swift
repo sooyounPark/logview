@@ -41,8 +41,13 @@ final class DocxDocument {
     init(url: URL) throws {
         source = url
         let data = try Self.unzipEntry(url, "word/document.xml")
-        do { xml = try XMLDocument(data: data, options: [.nodePreserveWhitespace]) }
+        // 정상 Word 문서에는 DTD 가 없다. DTD 가 있으면(외부 개체·개체 폭탄 공격) 파싱 전에 거절
+        if data.range(of: Data("<!DOCTYPE".utf8)) != nil || data.range(of: Data("<!ENTITY".utf8)) != nil {
+            throw DocxError.unreadable("DTD 가 들어 있는 문서는 열지 않습니다")
+        }
+        do { xml = try XMLDocument(data: data, options: [.nodePreserveWhitespace, .nodeLoadExternalEntitiesNever]) }
         catch { throw DocxError.unreadable(error.localizedDescription) }
+        guard xml.dtd == nil else { throw DocxError.unreadable("DTD 가 들어 있는 문서는 열지 않습니다") }
         paras = collect()
     }
 
