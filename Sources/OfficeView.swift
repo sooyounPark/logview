@@ -1,5 +1,6 @@
 import AppKit
 import Quartz
+import WebKit
 import UniformTypeIdentifiers
 
 /// 오피스 문서(pptx·xlsx·docx 등)는 macOS 미리 보기(Finder 스페이스바와 같은 Quick Look)로 본다.
@@ -28,6 +29,10 @@ final class OfficeViewController: NSViewController, TabContent {
     private let note = NSTextField(labelWithString: "")
     private var modeSwitch: NSSegmentedControl?
     private var previewHost = NSView()
+    private let zoomSeg = NSSegmentedControl(labels: ["−", "100%", "+"], trackingMode: .momentary, target: nil, action: nil)
+    /// 슬라이드(PDF) 미리 보기의 배율. 미리 보기가 알려 주지 않아 직접 센다(1 = 창 너비에 맞춤)
+    private var pdfZoom: CGFloat = 1
+    private var magnifyMonitor: Any?
     private var fileSize = 0
     private var modified: Date?
     /// 이 파일을 열 수 있는 다른 앱(로그뷰 제외). 크게 고칠 때 쓴다
@@ -64,7 +69,10 @@ final class OfficeViewController: NSViewController, TabContent {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { bufferTimer?.invalidate() }
+    deinit {
+        bufferTimer?.invalidate()
+        if let m = magnifyMonitor { NSEvent.removeMonitor(m) }
+    }
 
     /// 로그뷰가 아닌 앱 중 이 파일을 열 앱. Microsoft 앱 → Apple 앱 → 그 밖 순서
     static func otherApp(for url: URL) -> URL? {
@@ -113,7 +121,16 @@ final class OfficeViewController: NSViewController, TabContent {
         let line = NSBox()
         line.boxType = .separator
         line.translatesAutoresizingMaskIntoConstraints = false
-        for v in [note, openButton, line] as [NSView] { bar.addSubview(v) }
+        zoomSeg.controlSize = .small
+        zoomSeg.font = .systemFont(ofSize: 11)
+        zoomSeg.target = self
+        zoomSeg.action = #selector(zoomClicked(_:))
+        zoomSeg.setToolTip("축소 (⌘-)", forSegment: 0)
+        zoomSeg.setToolTip("원래 크기 (⌘0)", forSegment: 1)
+        zoomSeg.setToolTip("확대 (⌘+)", forSegment: 2)
+        zoomSeg.setWidth(44, forSegment: 1)
+        zoomSeg.translatesAutoresizingMaskIntoConstraints = false
+        for v in [note, zoomSeg, openButton, line] as [NSView] { bar.addSubview(v) }
 
         var leading = bar.leadingAnchor
         var leadGap: CGFloat = 10
@@ -146,7 +163,7 @@ final class OfficeViewController: NSViewController, TabContent {
             previewHost = msg
         }
         previewHost.translatesAutoresizingMaskIntoConstraints = false
-        let content = NSView()
+        let content = FocusView()
         content.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(previewHost)
         pin(previewHost, to: content)
@@ -159,7 +176,9 @@ final class OfficeViewController: NSViewController, TabContent {
             bar.heightAnchor.constraint(equalToConstant: 30),
             note.leadingAnchor.constraint(equalTo: leading, constant: leadGap),
             note.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            note.trailingAnchor.constraint(lessThanOrEqualTo: openButton.leadingAnchor, constant: -8),
+            note.trailingAnchor.constraint(lessThanOrEqualTo: zoomSeg.leadingAnchor, constant: -8),
+            zoomSeg.trailingAnchor.constraint(equalTo: openButton.leadingAnchor, constant: -8),
+            zoomSeg.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             openButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -8),
             openButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             line.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
@@ -174,6 +193,11 @@ final class OfficeViewController: NSViewController, TabContent {
             status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
+        // 트랙패드 두 손가락 벌리기·오므리기도 배율 표시에 반영
+        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] e in
+            self?.pinched(e)
+            return e
+        }
         if editing { showEditor() } else { updateStatus() }
     }
 
@@ -189,13 +213,103 @@ final class OfficeViewController: NSViewController, TabContent {
         super.viewDidAppear()
         if editing { view.window?.makeFirstResponder(editView?.textView); return }
         loadPreview()
+        if let host = previewHost.superview { view.window?.makeFirstResponder(host) }
     }
 
     private func loadPreview() {
         guard let pv = preview, let url = fileURL, pv.window != nil else { return }
         if (pv.previewItem as? NSURL) as URL? != url { pv.previewItem = url as NSURL }
         else { pv.refreshPreviewItem() }
+        pdfZoom = 1
+        updateStatus()
+        // 미리 보기는 조금 뒤에 그려지므로 배율 표시를 한 번 더
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.updateStatus() }
     }
+
+    // MARK: 확대·축소 (보기 메뉴 ⌘+ ⌘- ⌘0, 위쪽 [− 100% +], 트랙패드 벌리기)
+    // 미리 보기는 엑셀·워드처럼 웹 화면(WKWebView)으로 그리거나, 파워포인트처럼 슬라이드(PDF) 층으로 그린다.
+    // 웹 화면은 magnification 으로, 슬라이드는 트랙패드 벌리기와 같은 이벤트를 보내 확대한다(창 너비보다 작게는 안 됨).
+
+    private static func descendant(of v: NSView, where test: (NSView) -> Bool) -> NSView? {
+        if test(v) { return v }
+        for s in v.subviews { if let r = descendant(of: s, where: test) { return r } }
+        return nil
+    }
+    private var webView: WKWebView? {
+        preview.flatMap { Self.descendant(of: $0) { $0 is WKWebView } } as? WKWebView
+    }
+    private var slideView: NSView? {
+        preview.flatMap { Self.descendant(of: $0) { NSStringFromClass(type(of: $0)).contains("PDFContainer") } }
+    }
+
+    /// 지금 배율(1 = 기본). 아직 그려지기 전이면 nil
+    private var zoomLevel: CGFloat? {
+        if let wk = webView { return wk.magnification }
+        if slideView != nil { return pdfZoom }
+        return nil
+    }
+
+    /// 웹 화면 확대 단계
+    private static let webSteps: [CGFloat] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
+
+    private func zoom(_ dir: Int) {
+        guard !editing else {
+            // 글자 고치기 화면에서는 원래대로 글자 크기
+            switch dir { case 1: AppDelegate.shared.biggerFont(nil); case -1: AppDelegate.shared.smallerFont(nil); default: AppDelegate.shared.resetFont(nil) }
+            return
+        }
+        if let wk = webView {
+            wk.allowsMagnification = true
+            let now = wk.magnification
+            let m: CGFloat = dir == 0 ? 1
+                : dir > 0 ? (Self.webSteps.first { $0 > now + 0.01 } ?? now)
+                : (Self.webSteps.last { $0 < now - 0.01 } ?? now)
+            if abs(m - now) < 0.001 { NSSound.beep(); return }
+            wk.setMagnification(m, centeredAt: NSPoint(x: wk.bounds.midX, y: wk.bounds.midY))
+        } else if let sv = slideView {
+            let target: CGFloat = dir == 0 ? 1 : min(5, max(1, pdfZoom + 0.25 * CGFloat(dir)))
+            if target == pdfZoom { NSSound.beep(); return }
+            // 줄일 때 넉넉히 빼면 창 너비에 맞춤에서 멈춘다
+            sendMagnify(to: sv, amount: target == 1 ? -100 : target - pdfZoom)
+            pdfZoom = target
+        } else {
+            NSSound.beep()
+            return
+        }
+        updateStatus()
+    }
+
+    /// 트랙패드 벌리기와 같은 이벤트를 만들어 보낸다(화면 가운데 기준)
+    private func sendMagnify(to v: NSView, amount: CGFloat) {
+        guard let win = v.window else { return }
+        let inWin = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        let scr = win.convertPoint(toScreen: inWin)
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        for (phase, m) in [(NSEvent.Phase.began, 0.0), (.changed, Double(amount)), (.ended, 0.0)] {
+            guard let cg = CGEvent(source: nil), let type = CGEventType(rawValue: 29) else { return }
+            cg.type = type                                                            // 제스처
+            cg.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)            // 종류: 확대
+            cg.setDoubleValueField(CGEventField(rawValue: 113)!, value: m)             // 배율 변화
+            cg.setIntegerValueField(CGEventField(rawValue: 132)!, value: Int64(phase.rawValue))
+            cg.location = CGPoint(x: scr.x, y: top - scr.y)
+            guard let e = NSEvent(cgEvent: cg), e.type == .magnify else { return }
+            v.magnify(with: e)
+        }
+    }
+
+    private func pinched(_ e: NSEvent) {
+        guard !editing, let win = view.window, e.window === win, let pv = preview,
+              pv.bounds.contains(pv.convert(e.locationInWindow, from: nil)) else { return }
+        if webView == nil, slideView != nil { pdfZoom = min(5, max(1, pdfZoom + e.magnification)) }
+        DispatchQueue.main.async { [weak self] in self?.updateStatus() }
+    }
+
+    @objc private func zoomClicked(_ sender: NSSegmentedControl) {
+        zoom([-1, 0, 1][sender.selectedSegment])
+    }
+    @objc func biggerFont(_ sender: Any?) { zoom(1) }
+    @objc func smallerFont(_ sender: Any?) { zoom(-1) }
+    @objc func resetFont(_ sender: Any?) { zoom(0) }
 
     // MARK: 미리 보기 ↔ 글자 고치기
 
@@ -242,6 +356,7 @@ final class OfficeViewController: NSViewController, TabContent {
         previewHost.isHidden = false
         modeSwitch?.selectedSegment = 0
         loadPreview()
+        if let host = previewHost.superview { view.window?.makeFirstResponder(host) }
         updateStatus()
     }
 
@@ -345,10 +460,14 @@ final class OfficeViewController: NSViewController, TabContent {
             note.stringValue = "문단 글자만 고칩니다. 표·그림·서식은 그대로"
         } else {
             parts.append("미리 보기")
+            if let z = zoomLevel { parts.append("\(Int((z * 100).rounded()))%") }
+            parts.append("⌘+ ⌘- 확대·축소, ⌘0 원래 크기")
             note.stringValue = isDocx ? (isDirty ? "미리 보기는 저장한 내용 기준이에요" : "보기만 됩니다. 고치려면 '글자 고치기'") : "미리 보기 - 보기만 됩니다"
         }
         if !message.isEmpty { parts.append(message) }
         status.set(parts)
+        zoomSeg.isHidden = editing
+        zoomSeg.setLabel(zoomLevel.map { "\(Int(($0 * 100).rounded()))%" } ?? "100%", forSegment: 1)
     }
 
     // MARK: TabContent
@@ -401,6 +520,7 @@ final class OfficeViewController: NSViewController, TabContent {
         bufferTimer?.invalidate()
         try? FileManager.default.removeItem(at: bufferURL)
         preview?.close()
+        if let m = magnifyMonitor { NSEvent.removeMonitor(m); magnifyMonitor = nil }
     }
 
     /// 창으로 돌아왔을 때 파일이 바뀌었으면(Word 에서 고쳐 저장) 다시 읽는다. 고치는 중이면 건드리지 않는다
@@ -416,4 +536,9 @@ final class OfficeViewController: NSViewController, TabContent {
         if !editing { loadPreview() }
         updateStatus()
     }
+}
+
+/// 미리 보기 칸. 눌러 둘 수 있어야 보기 메뉴(⌘+ ⌘- ⌘0)가 이 탭으로 온다
+private final class FocusView: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }
