@@ -193,9 +193,11 @@ final class OfficeViewController: NSViewController, TabContent {
             status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
-        // 트랙패드 두 손가락 벌리기·오므리기도 배율 표시에 반영
-        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] e in
-            self?.pinched(e)
+        // ⌘+휠은 확대·축소로 쓰고, 트랙패드 두 손가락 벌리기·오므리기도 배율 표시에 반영
+        magnifyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] e in
+            guard let self else { return e }
+            if e.type == .scrollWheel { return self.commandScrolled(e) ? nil : e }
+            self.pinched(e)
             return e
         }
         if editing { showEditor() } else { updateStatus() }
@@ -252,7 +254,7 @@ final class OfficeViewController: NSViewController, TabContent {
     /// 웹 화면 확대 단계
     private static let webSteps: [CGFloat] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]
 
-    private func zoom(_ dir: Int) {
+    private func zoom(_ dir: Int, at point: NSPoint? = nil, quiet: Bool = false) {
         guard !editing else {
             // 글자 고치기 화면에서는 원래대로 글자 크기
             switch dir { case 1: AppDelegate.shared.biggerFont(nil); case -1: AppDelegate.shared.smallerFont(nil); default: AppDelegate.shared.resetFont(nil) }
@@ -264,13 +266,13 @@ final class OfficeViewController: NSViewController, TabContent {
             let m: CGFloat = dir == 0 ? 1
                 : dir > 0 ? (Self.webSteps.first { $0 > now + 0.01 } ?? now)
                 : (Self.webSteps.last { $0 < now - 0.01 } ?? now)
-            if abs(m - now) < 0.001 { NSSound.beep(); return }
-            wk.setMagnification(m, centeredAt: NSPoint(x: wk.bounds.midX, y: wk.bounds.midY))
+            if abs(m - now) < 0.001 { if !quiet { NSSound.beep() }; return }
+            wk.setMagnification(m, centeredAt: center(of: wk, at: point))
         } else if let sv = slideView {
             let target: CGFloat = dir == 0 ? 1 : min(5, max(1, pdfZoom + 0.25 * CGFloat(dir)))
-            if target == pdfZoom { NSSound.beep(); return }
+            if target == pdfZoom { if !quiet { NSSound.beep() }; return }
             // 줄일 때 넉넉히 빼면 창 너비에 맞춤에서 멈춘다
-            sendMagnify(to: sv, amount: target == 1 ? -100 : target - pdfZoom)
+            sendMagnify(to: sv, amount: target == 1 ? -100 : target - pdfZoom, at: point)
             pdfZoom = target
         } else {
             NSSound.beep()
@@ -279,10 +281,47 @@ final class OfficeViewController: NSViewController, TabContent {
         updateStatus()
     }
 
-    /// 트랙패드 벌리기와 같은 이벤트를 만들어 보낸다(화면 가운데 기준)
-    private func sendMagnify(to v: NSView, amount: CGFloat) {
+    /// 트랙패드로 부드럽게 ⌘+스크롤할 때: 조금씩 계속 바꾼다(amount 0.1 = 약 10%)
+    private func zoomSmooth(_ amount: CGFloat, at point: NSPoint) {
+        if let wk = webView {
+            wk.allowsMagnification = true
+            let m = min(5, max(0.25, wk.magnification * (1 + amount)))
+            guard abs(m - wk.magnification) > 0.0001 else { return }
+            wk.setMagnification(m, centeredAt: center(of: wk, at: point))
+        } else if let sv = slideView {
+            let target = min(5, max(1, pdfZoom * (1 + amount)))
+            guard abs(target - pdfZoom) > 0.0001 else { return }
+            sendMagnify(to: sv, amount: target == 1 ? -100 : target - pdfZoom, at: point)
+            pdfZoom = target
+        } else { return }
+        updateStatus()
+    }
+
+    /// 확대 기준점(창 좌표 → 그 보기 좌표). 없으면 가운데
+    private func center(of v: NSView, at point: NSPoint?) -> NSPoint {
+        point.map { v.convert($0, from: nil) } ?? NSPoint(x: v.bounds.midX, y: v.bounds.midY)
+    }
+
+    /// ⌘ 를 누른 채 휠·트랙패드로 스크롤하면 확대·축소(마우스가 있는 곳 기준). 처리했으면 true
+    private func commandScrolled(_ e: NSEvent) -> Bool {
+        guard e.modifierFlags.contains(.command), !editing, let win = view.window, e.window === win,
+              let pv = preview, !previewHost.isHidden,
+              pv.bounds.contains(pv.convert(e.locationInWindow, from: nil)) else { return false }
+        var d = e.scrollingDeltaY
+        if e.isDirectionInvertedFromDevice { d = -d }   // 손가락·휠을 위로 밀면 확대
+        guard d != 0 else { return true }
+        if e.hasPreciseScrollingDeltas {
+            zoomSmooth(max(-0.2, min(0.2, d * 0.005)), at: e.locationInWindow)
+        } else {
+            zoom(d > 0 ? 1 : -1, at: e.locationInWindow, quiet: true)   // 마우스 휠 한 칸 = 한 단계
+        }
+        return true
+    }
+
+    /// 트랙패드 벌리기와 같은 이벤트를 만들어 보낸다
+    private func sendMagnify(to v: NSView, amount: CGFloat, at point: NSPoint? = nil) {
         guard let win = v.window else { return }
-        let inWin = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
+        let inWin = point ?? v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: nil)
         let scr = win.convertPoint(toScreen: inWin)
         let top = NSScreen.screens.first?.frame.maxY ?? 0
         for (phase, m) in [(NSEvent.Phase.began, 0.0), (.changed, Double(amount)), (.ended, 0.0)] {
@@ -461,7 +500,7 @@ final class OfficeViewController: NSViewController, TabContent {
         } else {
             parts.append("미리 보기")
             if let z = zoomLevel { parts.append("\(Int((z * 100).rounded()))%") }
-            parts.append("⌘+ ⌘- 확대·축소, ⌘0 원래 크기")
+            parts.append("⌘+ ⌘- 또는 ⌘+휠 확대·축소, ⌘0 원래 크기")
             note.stringValue = isDocx ? (isDirty ? "미리 보기는 저장한 내용 기준이에요" : "보기만 됩니다. 고치려면 '글자 고치기'") : "미리 보기 - 보기만 됩니다"
         }
         if !message.isEmpty { parts.append(message) }
