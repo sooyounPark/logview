@@ -76,6 +76,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 윈도우 습관대로 Ctrl+F 도 찾기(⌘F 와 같음). 찾기가 없는 탭에서는 그냥 지나간다
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard e.modifierFlags.intersection([.command, .control, .option]) == .control,
+                  e.charactersIgnoringModifiers?.lowercased() == "f",
+                  NSApp.sendAction(#selector(EditorViewController.memoFind(_:)), to: nil, from: nil) else { return e }
+            return nil
+        }
         restoreSession()
         // 복원을 다 마친 뒤에 표시해야 960 폭 창이 여럿이어도 모두 넓어진다
         UserDefaults.standard.set(true, forKey: "frameMigrated2")

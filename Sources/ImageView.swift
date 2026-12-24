@@ -28,6 +28,7 @@ final class ImageViewController: NSViewController, TabContent {
     private var modified: Date?
     /// 창 크기에 맞춰 보는 중인지(직접 확대·축소하면 풀린다)
     private var fitting = true
+    private var wheelMonitor: Any?
 
     init?(url: URL, tabID: String) {
         self.tabID = tabID
@@ -38,7 +39,10 @@ final class ImageViewController: NSViewController, TabContent {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { NotificationCenter.default.removeObserver(self) }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+        if let m = wheelMonitor { NSEvent.removeMonitor(m) }
+    }
 
     @discardableResult
     private func load() -> Bool {
@@ -88,6 +92,17 @@ final class ImageViewController: NSViewController, TabContent {
             status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
         view = root
+        // ⌘+휠로 확대·축소(마우스 위치 기준). 마우스 휠은 한 칸에 1.25배, 트랙패드는 부드럽게
+        wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            guard let self, e.modifierFlags.contains(.command), let win = self.view.window, e.window === win,
+                  self.scroll.bounds.contains(self.scroll.convert(e.locationInWindow, from: nil)) else { return e }
+            var d = e.scrollingDeltaY
+            if e.isDirectionInvertedFromDevice { d = -d }
+            guard d != 0 else { return nil }
+            let f: CGFloat = e.hasPreciseScrollingDeltas ? 1 + max(-0.2, min(0.2, d * 0.005)) : (d > 0 ? 1.25 : 0.8)
+            self.setZoom(self.scroll.magnification * f, at: e.locationInWindow)
+            return nil
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(zoomChanged), name: NSScrollView.didEndLiveMagnifyNotification, object: scroll)
         NotificationCenter.default.addObserver(self, selector: #selector(resized), name: NSView.frameDidChangeNotification, object: scroll)
         scroll.postsFrameChangedNotifications = true
@@ -117,9 +132,11 @@ final class ImageViewController: NSViewController, TabContent {
     @objc private func resized() { if fitting { fit() } }
     @objc private func zoomChanged() { fitting = false; updateStatus() }
 
-    private func setZoom(_ m: CGFloat) {
+    /// at: 창 좌표(⌘+휠일 때 마우스 위치). 없으면 가운데 기준
+    private func setZoom(_ m: CGFloat, at point: NSPoint? = nil) {
         fitting = false
-        let c = NSPoint(x: scroll.contentView.bounds.midX, y: scroll.contentView.bounds.midY)
+        let c = point.map { scroll.contentView.convert($0, from: nil) }
+            ?? NSPoint(x: scroll.contentView.bounds.midX, y: scroll.contentView.bounds.midY)
         scroll.setMagnification(min(scroll.maxMagnification, max(scroll.minMagnification, m)), centeredAt: c)
         updateStatus()
     }
@@ -136,7 +153,7 @@ final class ImageViewController: NSViewController, TabContent {
                      "\(Int((scroll.magnification * 100).rounded()))%" + (fitting ? " (창에 맞춤)" : "")]
         parts.append(ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file))
         if let ext = fileURL?.pathExtension, !ext.isEmpty { parts.append(ext.uppercased()) }
-        parts.append("⌘+ ⌘- 확대·축소, ⌘0 실제 크기·창에 맞춤")
+        parts.append("⌘+ ⌘- 또는 ⌘+휠 확대·축소, ⌘0 실제 크기·창에 맞춤")
         status.set(parts)
     }
 
@@ -149,7 +166,9 @@ final class ImageViewController: NSViewController, TabContent {
 
     func flushBuffer(sync: Bool) {}
     func confirmClose() -> Bool { true }
-    func didClosePermanently() {}
+    func didClosePermanently() {
+        if let m = wheelMonitor { NSEvent.removeMonitor(m); wheelMonitor = nil }
+    }
 
     /// 창으로 돌아왔을 때 파일이 바뀌었으면 다시 읽는다
     func checkExternalChange() {

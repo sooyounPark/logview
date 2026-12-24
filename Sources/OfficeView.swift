@@ -28,7 +28,10 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
     private let openButton = NSButton(title: "", target: nil, action: nil)
     private let note = NSTextField(labelWithString: "")
     private let searchField = NSSearchField()
-    private var keyMonitor: Any?
+    /// 입력하는 대로 찾기: 마지막 글자 뒤 잠깐 기다렸다 찾는다
+    private var typeTimer: Timer?
+    /// 마지막으로 찾은 말(같은 말이면 입력만으로는 다음으로 넘기지 않음)
+    private var lastQuery = ""
     /// 슬라이드 찾기: 마지막으로 찾은 말·쪽·몇 번째
     private var slideFind: (query: String, page: Int, index: Int, count: Int)?
     private var modeSwitch: NSSegmentedControl?
@@ -76,7 +79,7 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
     deinit {
         bufferTimer?.invalidate()
         if let m = magnifyMonitor { NSEvent.removeMonitor(m) }
-        if let m = keyMonitor { NSEvent.removeMonitor(m) }
+        typeTimer?.invalidate()
     }
 
     /// 로그뷰가 아닌 앱 중 이 파일을 열 앱. Microsoft 앱 → Apple 앱 → 그 밖 순서
@@ -217,14 +220,6 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
             if e.type == .scrollWheel { return self.commandScrolled(e) ? nil : e }
             self.pinched(e)
             return e
-        }
-        // 윈도우에서 넘어온 습관대로 Ctrl+F 도 찾기로
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, !self.editing, let win = self.view.window, e.window === win, win.isKeyWindow,
-                  e.modifierFlags.intersection([.command, .control, .option]) == .control,
-                  e.charactersIgnoringModifiers?.lowercased() == "f" else { return e }
-            self.memoFind(nil)
-            return nil
         }
         if editing { showEditor() } else { updateStatus() }
     }
@@ -523,15 +518,27 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
 
     // MARK: 미리 보기에서 찾기 (⌘F·Ctrl+F, Enter 다음, ⇧Enter 이전, Esc 닫기)
 
+    // Enter 는 아래 doCommandBy 에서 처리하므로, 여기로 오는 건 X 버튼으로 지웠을 때 등
     @objc private func searchEntered(_ sender: NSSearchField) {
-        if sender.stringValue.isEmpty { slideFind = nil; flash(""); return }
-        previewFind(backwards: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+        if sender.stringValue.isEmpty { clearFind() }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard (obj.object as? NSSearchField) === searchField else { return }
+        typeTimer?.invalidate()
+        typeTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            let q = self.searchField.stringValue
+            if q.isEmpty { self.clearFind() }
+            else if q != self.lastQuery { self.previewFind(backwards: false) }
+        }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
         guard control === searchField else { return false }
         if sel == #selector(NSResponder.cancelOperation(_:)) { closeSearch(); return true }
         if sel == #selector(NSResponder.insertNewline(_:)) {
+            typeTimer?.invalidate()
             previewFind(backwards: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
             return true
         }
@@ -539,6 +546,16 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
     }
 
     private func closeSearch() {
+        clearFind()
+        searchField.isHidden = true
+        note.isHidden = false
+        if let host = previewHost.superview { view.window?.makeFirstResponder(host) }
+    }
+
+    /// 칠한 것·찾던 위치를 모두 지운다
+    private func clearFind() {
+        typeTimer?.invalidate()
+        lastQuery = ""
         if let wk = webView { webFind(wk, "", dir: 1) }
         if let sv = slideView, slideFind != nil, sv.responds(to: NSSelectorFromString("displayBundle")),
            let b = sv.value(forKey: "displayBundle") as? NSObject,
@@ -547,14 +564,12 @@ final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDel
         }
         slideFind = nil
         flash("")
-        searchField.isHidden = true
-        note.isHidden = false
-        if let host = previewHost.superview { view.window?.makeFirstResponder(host) }
     }
 
     private func previewFind(backwards: Bool) {
         let q = searchField.stringValue
         guard !q.isEmpty else { memoFind(nil); return }
+        lastQuery = q
         if let wk = webView {
             webFind(wk, q, dir: backwards ? -1 : 1)
         } else if let sv = slideView {
@@ -812,7 +827,7 @@ return r || { count: -1, index: -1 };
         try? FileManager.default.removeItem(at: bufferURL)
         preview?.close()
         if let m = magnifyMonitor { NSEvent.removeMonitor(m); magnifyMonitor = nil }
-        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
+        typeTimer?.invalidate()
     }
 
     /// 창으로 돌아왔을 때 파일이 바뀌었으면(Word 에서 고쳐 저장) 다시 읽는다. 고치는 중이면 건드리지 않는다
