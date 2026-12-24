@@ -744,11 +744,16 @@ return r || { count: -1, index: -1 };
             let locked = doc.paras.filter(\.locked).count
             parts.append("문단 \(doc.paras.count)개" + (locked > 0 ? " · 고칠 수 없는 회색 줄 \(locked)개" : ""))
             note.stringValue = "문단 글자만 고칩니다. 표·그림·서식은 그대로"
+            note.toolTip = nil
+            note.textColor = .secondaryLabelColor
         } else {
             parts.append("미리 보기")
             if let z = zoomLevel { parts.append("\(Int((z * 100).rounded()))%") }
             parts.append("⌘+ ⌘- 또는 ⌘+휠 확대·축소, ⌘0 원래 크기")
-            note.stringValue = isDocx ? (isDirty ? "미리 보기는 저장한 내용 기준이에요" : "보기만 됩니다. 고치려면 '글자 고치기'") : "미리 보기 - 보기만 됩니다"
+            let differ = "글꼴·쪽 나눔·칸 너비가 원본과 다를 수 있어요"
+            note.stringValue = isDocx && isDirty ? "미리 보기는 저장한 내용 기준이에요 · " + differ : "미리 보기라 " + differ
+            note.toolTip = "macOS 미리 보기(스페이스바 훑어보기)로 그린 화면이에요. 정확한 모양은 오른쪽 '\(openButton.title)' 로 확인하세요."
+            note.textColor = .systemOrange
         }
         if !message.isEmpty { parts.append(message) }
         status.set(parts)
