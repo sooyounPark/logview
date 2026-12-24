@@ -9,5 +9,6 @@
   <ItemGroup>
     <Compile Include="../LogView/Core/TextCodec.cs" />
     <Compile Include="../LogView/Core/LineIndex.cs" />
+    <Compile Include="../LogView/Core/OfficeHtml.cs" />
   </ItemGroup>
 </Project>

@@ -181,10 +181,10 @@ public sealed class MainWindow : Window
         act();
     }
 
-    // 그림 탭에서는 글자 크기 대신 그림 배율을 바꾼다
-    void ZoomIn() { if (Current is ImageTab i) i.ZoomIn(); else Prefs.FontSize += 1; }
-    void ZoomOut() { if (Current is ImageTab i) i.ZoomOut(); else Prefs.FontSize -= 1; }
-    void ZoomReset() { if (Current is ImageTab i) i.ZoomReset(); else Prefs.FontSize = 13; }
+    // 그림·오피스 미리 보기 탭에서는 글자 크기 대신 화면 배율을 바꾼다
+    void ZoomIn() { if (Current is ImageTab i) i.ZoomIn(); else if (Current is OfficeTab o) o.ZoomIn(); else Prefs.FontSize += 1; }
+    void ZoomOut() { if (Current is ImageTab i) i.ZoomOut(); else if (Current is OfficeTab o) o.ZoomOut(); else Prefs.FontSize -= 1; }
+    void ZoomReset() { if (Current is ImageTab i) i.ZoomReset(); else if (Current is OfficeTab o) o.ZoomReset(); else Prefs.FontSize = 13; }
 
     // 탭
 
@@ -292,6 +292,9 @@ public sealed class MainWindow : Window
     {
         if (!File.Exists(path)) return null;
         // 아주 큰 그림은 통째로 풀면 창이 멈추므로 예전처럼 대용량 보기로 보낸다
+        // 워드·엑셀·파워포인트는 미리 보기(글·표·그림)
+        try { if (OfficeTab.Handles(path) && OfficeTab.Open(tabId, path) is OfficeTab office) return office; }
+        catch { }
         try { if (ImageTab.Handles(path) && new FileInfo(path).Length <= LargeThreshold && ImageTab.Open(tabId, path) is ImageTab img) return img; }
         catch { }
         long size;

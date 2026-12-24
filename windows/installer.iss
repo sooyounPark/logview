@@ -87,6 +87,13 @@ Root: HKCU; Subkey: "Software\Classes\.out\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\Applications\LogView.exe\SupportedTypes"; ValueType: string; ValueName: ".out"; ValueData: ""
 Root: HKCU; Subkey: "Software\Classes\.err\OpenWithProgids"; ValueType: string; ValueName: "LogView.Document"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\Applications\LogView.exe\SupportedTypes"; ValueType: string; ValueName: ".err"; ValueData: ""
+; 워드·엑셀·파워포인트 미리 보기(연결 프로그램 목록에만 추가)
+Root: HKCU; Subkey: "Software\Classes\.docx\OpenWithProgids"; ValueType: string; ValueName: "LogView.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\LogView.exe\SupportedTypes"; ValueType: string; ValueName: ".docx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.xlsx\OpenWithProgids"; ValueType: string; ValueName: "LogView.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\LogView.exe\SupportedTypes"; ValueType: string; ValueName: ".xlsx"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\.pptx\OpenWithProgids"; ValueType: string; ValueName: "LogView.Document"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\Applications\LogView.exe\SupportedTypes"; ValueType: string; ValueName: ".pptx"; ValueData: ""
 
 [Run]
 Filename: "{app}\LogView.exe"; Description: "로그뷰 실행"; Flags: nowait postinstall skipifsilent
