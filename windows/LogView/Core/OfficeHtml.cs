@@ -88,10 +88,12 @@ public static class OfficeHtml
 
     const string Csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
-    internal static string Page(string kind, string css, string body) =>
-        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">" +
-        $"<meta http-equiv=\"Content-Security-Policy\" content=\"{Csp}\">" +
-        "<style>" + BaseCss + css + "</style></head><body class=\"" + kind + "\">" + body + "</body></html>";
+    /// 본문 StringBuilder 앞뒤에 머리·꼬리를 붙여 한 번만 문자열로 만든다(큰 문서에서 복사본을 줄임)
+    internal static string Page(string kind, string css, StringBuilder body) =>
+        body.Insert(0, "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">" +
+                       $"<meta http-equiv=\"Content-Security-Policy\" content=\"{Csp}\">" +
+                       "<style>" + BaseCss + css + "</style></head><body class=\"" + kind + "\">")
+            .Append("</body></html>").ToString();
 
     const string BaseCss =
         "html,body{margin:0;padding:0}" +
@@ -141,6 +143,15 @@ public static class OfficeHtml
                 }
             }
             return doc;
+        }
+
+        /// 큰 부품(엑셀 시트)을 통째로 트리로 올리지 않고 흘려 읽는 리더
+        public XmlReader? Reader(string part)
+        {
+            var e = Entry(part);
+            if (e == null || e.Length > MaxPart) return null;
+            var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxPart * 2, CloseInput = true, IgnoreWhitespace = true };
+            return XmlReader.Create(e.Open(), settings);
         }
 
         public byte[]? Bytes(string part, long max)
@@ -386,7 +397,7 @@ public static class OfficeHtml
                 ".pb{border:0;border-top:2px dashed #bbb;margin:18px -40px}" +
                 ".box{border:1px solid #bbb;padding:4px;margin:4px 0}";
             var summary = $"쪽 나눔 {_pages - 1}곳 · 표 {_tables}개 · 그림 {_images}개" + (_pkg.ImagesSkipped ? " · 그림 일부 생략(용량)" : "");
-            return new Result(Page("docx", css, sb.ToString()), "워드", summary);
+            return new Result(Page("docx", css, sb), "워드", summary);
         }
 
         void Blocks(IEnumerable<XElement> els, StringBuilder sb)
@@ -828,7 +839,7 @@ public static class OfficeHtml
                 string.Concat(_usedXf.OrderBy(x => x).Select(x => $"td.x{x}{{{_xfs[x].Css}}}"));
             var summary = $"시트 {sheets.Count}개" + (sheets.Count > 1 ? "(위에서 아래로 이어서)" : "") + (cut ? " · 큰 시트는 앞부분만" : "")
                           + (_skippedSheets > 0 ? $" · 뒤 시트 {_skippedSheets}개 생략" : "") + " · 그림·차트는 빠져요";
-            return new Result(Page("xlsx", css, sb.ToString()), "엑셀", summary);
+            return new Result(Page("xlsx", css, sb), "엑셀", summary);
         }
 
         static (int Row, int Col) Ref(string r)
@@ -849,19 +860,50 @@ public static class OfficeHtml
         /// 시트 하나. 잘렸으면 true
         bool Sheet(string part, StringBuilder sb)
         {
-            var doc = _pkg.Xml(part);
-            var root = doc?.Root;
-            if (root == null) { sb.Append("<p>읽을 수 없는 시트예요</p>"); return false; }
             var cells = new Dictionary<(int, int), (string Text, string Css, char Kind, int Xf)>();
             var heights = new Dictionary<int, double>();
             var hiddenRows = new HashSet<int>();
             int maxR = 0, maxC = 0;
-            bool cut = false;
+            bool cut = false, stop = false;
             int rowNo = 0;
-            foreach (var row in root.Element(S + "sheetData")?.Elements(S + "row") ?? Enumerable.Empty<XElement>())
+            int cap = Math.Min(_cellBudget, SheetCells);
+            // 시트는 수십 MB 일 수 있어 흘려 읽는다. 행은 한 줄씩만 트리로 만들고, 한도가 차면 나머지 행은 건너뛴다.
+            // 열 너비·병합 같은 작은 부분만 모아 root 에 담는다.
+            var root = new XElement(S + "worksheet");
+            try
+            {
+                using var rd = _pkg.Reader(part);
+                if (rd == null) { sb.Append("<p>읽을 수 없는 시트예요</p>"); return false; }
+                rd.MoveToContent();
+                if (!rd.IsEmptyElement) rd.Read();
+                while (!rd.EOF && rd.Depth >= 1)
+                {
+                    if (rd.NodeType != XmlNodeType.Element) { rd.Read(); continue; }
+                    if (rd.LocalName == "sheetData" && rd.NamespaceURI == S.NamespaceName)
+                    {
+                        if (rd.IsEmptyElement) { rd.Read(); continue; }
+                        rd.Read();
+                        while (!rd.EOF && !(rd.NodeType == XmlNodeType.EndElement && rd.LocalName == "sheetData"))
+                        {
+                            if (rd.NodeType != XmlNodeType.Element || rd.LocalName != "row") { if (rd.NodeType == XmlNodeType.Element) rd.Skip(); else rd.Read(); continue; }
+                            if (stop) { rd.Skip(); continue; }
+                            var row = (XElement)XNode.ReadFrom(rd);
+                            if (Row(row)) { stop = true; cut = true; }
+                        }
+                        rd.Read();
+                    }
+                    else if (rd.LocalName is "cols" or "sheetFormatPr" or "mergeCells") root.Add(XNode.ReadFrom(rd));
+                    else rd.Skip();
+                }
+            }
+            catch (XmlException) { if (maxR == 0) { sb.Append("<p>읽을 수 없는 시트예요</p>"); return false; } cut = true; }
+
+            // 한 행을 읽어 칸에 담는다. 더 읽을 필요가 없으면 true
+            bool Row(XElement row)
             {
                 rowNo = (int)Attr(row, "r", rowNo + 1);
-                if (rowNo > MaxRows) { cut = true; break; }
+                if (rowNo > MaxRows) return true;
+                if (rowNo > 50 && (long)rowNo * Math.Max(1, maxC) > cap) return true;
                 if (Val(row, "hidden") is "1" or "true") hiddenRows.Add(rowNo);
                 if (Attr(row, "ht") is var ht && ht > 0) heights[rowNo] = ht;
                 int colNo = 0;
@@ -877,6 +919,7 @@ public static class OfficeHtml
                     cells[(rowNo, col)] = (text, css, kind, s < _xfs.Count ? s : -1);
                     if (text.Length > 0 || css.Contains("background") || css.Contains("border")) { maxR = Math.Max(maxR, rowNo); maxC = Math.Max(maxC, col); }
                 }
+                return false;
             }
             if (maxR == 0) { sb.Append("<p style=\"margin:8px\">빈 시트</p>"); return cut; }
             // 칸 수 한도: 열이 많을수록 행을 덜 그린다
@@ -1235,7 +1278,7 @@ public static class OfficeHtml
                 ".sp img{width:100%;height:100%;display:block}" +
                 ".sp table{border-collapse:collapse;width:100%;height:100%}.sp td{border:1px solid #888;vertical-align:top;padding:2px 4px}";
             var summary = $"슬라이드 {ids.Count}장 · 그림 {_images}개 · 글·그림 위치 위주(효과·차트는 빠져요)" + (_pkg.ImagesSkipped ? " · 그림 일부 생략(용량)" : "");
-            return new Result(Page("pptx", css, sb.ToString()), "파워포인트", summary);
+            return new Result(Page("pptx", css, sb), "파워포인트", summary);
         }
 
         // C# 의 with 식을 클래스에 못 써서 직접 만든다

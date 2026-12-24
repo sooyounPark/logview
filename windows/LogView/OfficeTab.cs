@@ -47,7 +47,10 @@ public sealed class OfficeTab : ITab
     readonly DispatcherTimer _typeTimer = new() { Interval = TimeSpan.FromMilliseconds(300) };
     WebView2? _web;
     string? _htmlPath;
-    OfficeHtml.Result? _doc;
+    /// 상태 줄에 쓸 요약만 들고 있는다(HTML 본문은 파일로 쓰고 바로 놓아 준다)
+    string? _summary;
+    Task? _webReady;
+    int _loadNo;
     long _size;
     DateTime _modified;
     string _lastQuery = "";
@@ -168,28 +171,37 @@ public sealed class OfficeTab : ITab
         _message.Visibility = Visibility.Visible;
         UpdateStatus();
         var path = FilePath!;
+        int myLoad = ++_loadNo;
+        var htmlPath = Path.Combine(PreviewDir, TabId + ".html");
         try
         {
             var fi = new FileInfo(path);
             _size = fi.Length;
             _modified = fi.LastWriteTimeUtc;
-            _doc = await Task.Run(() => OfficeHtml.Convert(path));
+            // 변환·파일 쓰기는 뒤에서. 큰 HTML 문자열을 탭이 계속 들고 있지 않게 요약만 돌려받는다
+            _summary = await Task.Run(() =>
+            {
+                var r = OfficeHtml.Convert(path);
+                Directory.CreateDirectory(PreviewDir);
+                File.WriteAllText(htmlPath, r.Html, new UTF8Encoding(false));
+                return r.Summary;
+            });
         }
         catch (Exception ex)
         {
-            _doc = null;
+            if (myLoad != _loadNo || _closed) return;
+            _summary = null;
             _message.Text = "이 문서는 미리 보기로 그릴 수 없어요.\n" + ex.Message + "\n\n위쪽 버튼으로 다른 앱에서 열어 보세요.";
             UpdateStatus();
             return;
         }
-        if (_closed) return;
+        // 그사이 탭이 닫혔거나 더 새로 읽기가 시작됐으면 이건 버린다
+        if (_closed || myLoad != _loadNo) return;
         try
         {
-            Directory.CreateDirectory(PreviewDir);
-            _htmlPath = Path.Combine(PreviewDir, TabId + ".html");
-            await File.WriteAllTextAsync(_htmlPath, _doc.Html, new UTF8Encoding(false));
-            if (_web == null) await CreateWeb();
-            if (_closed || _web?.CoreWebView2 == null) return;
+            _htmlPath = htmlPath;
+            await (_webReady ??= CreateWeb());   // 다시 읽기가 겹쳐도 WebView2 는 하나만
+            if (_closed || myLoad != _loadNo || _web?.CoreWebView2 == null) return;
             _lastQuery = "";
             _web.CoreWebView2.Navigate(new Uri(_htmlPath).AbsoluteUri);
         }
@@ -206,6 +218,8 @@ public sealed class OfficeTab : ITab
         var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xE8, 0xE8, 0xE8) };
         _content.Children.Add(web);
         await web.EnsureCoreWebView2Async(await Env());
+        // 만드는 사이 탭이 닫혔으면 브라우저 프로세스가 남지 않게 바로 정리
+        if (_closed) { _content.Children.Remove(web); web.Dispose(); return; }
         var core = web.CoreWebView2;
         var s = core.Settings;
         // 문서 안 스크립트는 돌리지 않는다(찾기 스크립트는 ExecuteScriptAsync 로 따로 넣음)
@@ -401,7 +415,7 @@ function lvFindCore(q, dir) {
         var ext = Path.GetExtension(FilePath ?? "").TrimStart('.').ToUpperInvariant();
         var zoom = _web != null ? Math.Round(_web.ZoomFactor * 100) : 100;
         _zoomLabel.Content = $"{zoom}%";
-        _status.Set(LargeTab.FormatSize(_size), ext, "미리 보기", _doc?.Summary ?? "",
+        _status.Set(LargeTab.FormatSize(_size), ext, "미리 보기", _summary ?? "",
             $"{zoom}%", "Ctrl+휠·Ctrl± 확대·축소, Ctrl+0 원래 크기", _findMessage);
     }
 
@@ -414,7 +428,7 @@ function lvFindCore(q, dir) {
         _closed = true;
         _typeTimer.Stop();
         Theme.Changed -= ApplyTheme;
-        try { _web?.Dispose(); } catch { }
+        try { if (_web != null) { _content.Children.Remove(_web); _web.Dispose(); _web = null; } } catch { }
         try { if (_htmlPath != null) File.Delete(_htmlPath); } catch { }
     }
 
