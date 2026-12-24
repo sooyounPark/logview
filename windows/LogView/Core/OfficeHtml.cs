@@ -131,18 +131,22 @@ public static class OfficeHtml
             using var r = XmlReader.Create(s, settings);
             var doc = XDocument.Load(r);
             // 아주 깊게 중첩된 문서는 그리는 중 재귀가 넘치지 않게 거절
-            if (doc.Root != null)
-            {
-                var stack = new Stack<(XElement, int)>();
-                stack.Push((doc.Root, 1));
-                while (stack.Count > 0)
-                {
-                    var (el, depth) = stack.Pop();
-                    if (depth > MaxDepth) throw new InvalidDataException("너무 깊게 중첩된 문서예요");
-                    foreach (var c in el.Elements()) stack.Push((c, depth + 1));
-                }
-            }
+            if (doc.Root != null) CheckDepth(doc.Root, 1);
             return doc;
+        }
+
+        /// 그리는 쪽이 재귀라서, 너무 깊은 요소는 미리 거절한다(스택 넘침은 잡을 수 없음)
+        public static XElement CheckDepth(XElement root, int startDepth)
+        {
+            var stack = new Stack<(XElement, int)>();
+            stack.Push((root, startDepth));
+            while (stack.Count > 0)
+            {
+                var (el, depth) = stack.Pop();
+                if (depth > MaxDepth) throw new InvalidDataException("너무 깊게 중첩된 문서예요");
+                foreach (var c in el.Elements()) stack.Push((c, depth + 1));
+            }
+            return root;
         }
 
         /// 큰 부품(엑셀 시트)을 통째로 트리로 올리지 않고 흘려 읽는 리더
@@ -887,12 +891,13 @@ public static class OfficeHtml
                         {
                             if (rd.NodeType != XmlNodeType.Element || rd.LocalName != "row") { if (rd.NodeType == XmlNodeType.Element) rd.Skip(); else rd.Read(); continue; }
                             if (stop) { rd.Skip(); continue; }
-                            var row = (XElement)XNode.ReadFrom(rd);
+                            int d0 = rd.Depth + 1;
+                            var row = Pkg.CheckDepth((XElement)XNode.ReadFrom(rd), d0);
                             if (Row(row)) { stop = true; cut = true; }
                         }
                         rd.Read();
                     }
-                    else if (rd.LocalName is "cols" or "sheetFormatPr" or "mergeCells") root.Add(XNode.ReadFrom(rd));
+                    else if (rd.LocalName is "cols" or "sheetFormatPr" or "mergeCells") { int d0 = rd.Depth + 1; root.Add(Pkg.CheckDepth((XElement)XNode.ReadFrom(rd), d0)); }
                     else rd.Skip();
                 }
             }

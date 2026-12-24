@@ -50,12 +50,12 @@ public sealed class OfficeTab : ITab
     /// 상태 줄에 쓸 요약만 들고 있는다(HTML 본문은 파일로 쓰고 바로 놓아 준다)
     string? _summary;
     Task? _webReady;
-    int _loadNo;
+    volatile int _loadNo;
     long _size;
     DateTime _modified;
     string _lastQuery = "";
     string _findMessage = "";
-    bool _closed;
+    volatile bool _closed;
     readonly string? _appExe, _appName;
 
     OfficeTab(string id, string path)
@@ -172,16 +172,19 @@ public sealed class OfficeTab : ITab
         UpdateStatus();
         var path = FilePath!;
         int myLoad = ++_loadNo;
-        var htmlPath = Path.Combine(PreviewDir, TabId + ".html");
+        // 읽기마다 다른 파일. 늦게 끝난 옛 읽기가 새 화면을 덮어쓰지 않게
+        var htmlPath = Path.Combine(PreviewDir, TabId + "-" + myLoad + ".html");
+        string? summary = null;
         try
         {
             var fi = new FileInfo(path);
             _size = fi.Length;
             _modified = fi.LastWriteTimeUtc;
             // 변환·파일 쓰기는 뒤에서. 큰 HTML 문자열을 탭이 계속 들고 있지 않게 요약만 돌려받는다
-            _summary = await Task.Run(() =>
+            summary = await Task.Run<string?>(() =>
             {
                 var r = OfficeHtml.Convert(path);
+                if (_closed || myLoad != _loadNo) return null;   // 닫혔거나 밀려났으면 디스크에 남기지 않는다
                 Directory.CreateDirectory(PreviewDir);
                 File.WriteAllText(htmlPath, r.Html, new UTF8Encoding(false));
                 return r.Summary;
@@ -189,17 +192,20 @@ public sealed class OfficeTab : ITab
         }
         catch (Exception ex)
         {
-            if (myLoad != _loadNo || _closed) return;
+            if (myLoad != _loadNo || _closed) { TryDelete(htmlPath); return; }
             _summary = null;
             _message.Text = "이 문서는 미리 보기로 그릴 수 없어요.\n" + ex.Message + "\n\n위쪽 버튼으로 다른 앱에서 열어 보세요.";
             UpdateStatus();
             return;
         }
         // 그사이 탭이 닫혔거나 더 새로 읽기가 시작됐으면 이건 버린다
-        if (_closed || myLoad != _loadNo) return;
+        if (_closed || myLoad != _loadNo) { TryDelete(htmlPath); return; }
         try
         {
+            _summary = summary;
+            var old = _htmlPath;
             _htmlPath = htmlPath;
+            if (old != null && old != htmlPath) TryDelete(old);
             await (_webReady ??= CreateWeb());   // 다시 읽기가 겹쳐도 WebView2 는 하나만
             if (_closed || myLoad != _loadNo || _web?.CoreWebView2 == null) return;
             _lastQuery = "";
@@ -429,8 +435,10 @@ function lvFindCore(q, dir) {
         _typeTimer.Stop();
         Theme.Changed -= ApplyTheme;
         try { if (_web != null) { _content.Children.Remove(_web); _web.Dispose(); _web = null; } } catch { }
-        try { if (_htmlPath != null) File.Delete(_htmlPath); } catch { }
+        if (_htmlPath != null) TryDelete(_htmlPath);
     }
+
+    static void TryDelete(string p) { try { File.Delete(p); } catch { } }
 
     /// 창으로 돌아왔을 때 파일이 바뀌었으면(Word 에서 고쳐 저장) 다시 그린다
     public void CheckExternalChange()

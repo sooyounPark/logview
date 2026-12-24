@@ -120,6 +120,15 @@ var deep = MakeZip("deep.docx", ("_rels/.rels", Rels(("r1", "officeDocument", "w
 bool deepRejected = false;
 try { OfficeHtml.Convert(deep); } catch (InvalidDataException) { deepRejected = true; }
 Check(deepRejected, "아주 깊게 중첩된 문서는 거절(재귀 넘침 방지)");
+var deepX = MakeZip("deep.xlsx",
+    ("_rels/.rels", Rels(("r1", "officeDocument", "xl/workbook.xml"))),
+    ("xl/_rels/workbook.xml.rels", Rels(("s1", "worksheet", "worksheets/sheet1.xml"))),
+    ("xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"" + OD + "\"><sheets><sheet name=\"a\" sheetId=\"1\" r:id=\"s1\"/></sheets></workbook>"),
+    ("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is>" +
+        string.Concat(Enumerable.Repeat("<r>", 50000)) + string.Concat(Enumerable.Repeat("</r>", 50000)) + "</is></c></row></sheetData></worksheet>"));
+bool deepXRejected = false;
+try { var dxh = OfficeHtml.Convert(deepX).Html; deepXRejected = dxh.Contains("중첩"); } catch (InvalidDataException) { deepXRejected = true; }
+Check(deepXRejected, "엑셀 시트(흘려 읽기)도 깊은 중첩은 거절");
 var bigMerge = MakeZip("merge.xlsx",
     ("_rels/.rels", Rels(("r1", "officeDocument", "xl/workbook.xml"))),
     ("xl/_rels/workbook.xml.rels", Rels(("s1", "worksheet", "worksheets/sheet1.xml"))),
