@@ -147,7 +147,13 @@ public static class OfficeHtml
             if (e == null || e.Length > max) return null;
             using var s = e.Open();
             using var ms = new MemoryStream();
-            s.CopyTo(ms);
+            // zip 에 적힌 크기는 속일 수 있으므로 실제로 푼 양으로 한도를 지킨다(압축 폭탄 방지)
+            var buf = new byte[81920];
+            for (int n; (n = s.Read(buf, 0, buf.Length)) > 0;)
+            {
+                if (ms.Length + n > max) return null;
+                ms.Write(buf, 0, n);
+            }
             return ms.ToArray();
         }
 
@@ -164,8 +170,8 @@ public static class OfficeHtml
             var e = Entry(part);
             if (e == null) return null;
             if (_imageBytes + e.Length > MaxImages) { ImagesSkipped = true; return null; }
-            var b = Bytes(part, 32L << 20);
-            if (b == null) return null;
+            var b = Bytes(part, Math.Min(32L << 20, MaxImages - _imageBytes));
+            if (b == null) { ImagesSkipped = true; return null; }
             _imageBytes += b.Length;
             return $"data:{mime};base64,{System.Convert.ToBase64String(b)}";
         }

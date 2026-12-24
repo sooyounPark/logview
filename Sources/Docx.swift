@@ -178,7 +178,9 @@ final class DocxDocument {
     }
 
     private static let lockNames: Set<String> = ["hyperlink", "fldSimple", "fldChar", "instrText", "ins", "del", "moveFrom", "moveTo",
-                                                 "footnoteReference", "endnoteReference", "commentReference", "sym", "object", "ruby"]
+                                                 "footnoteReference", "endnoteReference", "commentReference", "sym", "object", "ruby",
+                                                 // 콘텐츠 컨트롤·사용자 XML·방향 지정 안의 글은 통째로 바꾸면 중복되므로 잠근다
+                                                 "sdt", "customXml", "bdo", "dir"]
 
     private static func para(_ p: XMLElement, table: (Int, Int)?, cellStart: Bool) -> Para {
         var text = ""
@@ -309,7 +311,10 @@ final class DocxDocument {
                 guard let parent = p.el.parent as? XMLElement else { continue }
                 let siblingsP = (parent.children ?? []).filter { Self.isW($0, "p") }.count
                 let lastInBody = Self.isW(parent, "body") && siblingsP <= 1
-                if (Self.isW(parent, "tc") && siblingsP <= 1) || lastInBody { setText(p, "") }   // 표 칸에는 문단이 하나는 있어야 함
+                // 구역 나누기(pPr 안 sectPr)가 든 문단은 지우면 그 구역의 용지·여백 설정이 사라지므로 글자만 비운다
+                let pPr = p.el.children?.first { Self.isW($0, "pPr") } as? XMLElement
+                let hasSect = pPr?.children?.contains { Self.isW($0, "sectPr") } == true
+                if (Self.isW(parent, "tc") && siblingsP <= 1) || lastInBody || hasSect { setText(p, "") }   // 표 칸에는 문단이 하나는 있어야 함
                 else { p.el.detach() }
             }
         }
@@ -341,9 +346,15 @@ final class DocxDocument {
         // 바뀐 곳이 글자 run 하나 안이면 그 run 글자만 바꾼다(굵게 등 섞인 서식 유지)
         var pre = 0
         while pre < old.length, pre < new.length, old.character(at: pre) == new.character(at: pre) { pre += 1 }
+        // 이모지·확장 한자(서로게이트 쌍)·조합 글자 가운데에서 자르지 않게 글자 경계로 맞춘다
+        func startsInside(_ str: NSString, _ i: Int) -> Bool {
+            i > 0 && i < str.length && str.rangeOfComposedCharacterSequence(at: i).location < i
+        }
+        while pre > 0, startsInside(old, pre) || startsInside(new, pre) { pre -= 1 }
         var suf = 0
         while suf < old.length - pre, suf < new.length - pre,
               old.character(at: old.length - 1 - suf) == new.character(at: new.length - 1 - suf) { suf += 1 }
+        while suf > 0, startsInside(old, old.length - suf) || startsInside(new, new.length - suf) { suf -= 1 }
         let oldEnd = old.length - suf
         let mid = new.substring(with: NSRange(location: pre, length: new.length - suf - pre))
         if !mid.contains("\t"), !mid.contains("\u{2028}"),
