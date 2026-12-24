@@ -35,6 +35,11 @@
 **그림**
 - png·jpg·gif·bmp·tiff·heic 같은 그림 파일은 글자 대신 그림으로 보여 줍니다. 처음에는 창에 맞춰 보이고, 확대·축소 단축키(맥 ⌘+ ⌘- ⌘0, 윈도우 Ctrl+휠·Ctrl± Ctrl+0)로 크기를 바꿉니다. svg는 글자 편집기로 엽니다.
 
+**워드·엑셀·파워포인트**
+- docx·xlsx·pptx 같은 오피스 문서를 Word·Excel·PowerPoint를 띄우지 않고 미리 봅니다. 확대·축소(⌘/Ctrl+휠, ⌘± / Ctrl±)와 찾기(⌘F / Ctrl+F)가 됩니다.
+- 미리 보기라 글꼴·쪽 나눔·칸 너비가 원본과 다를 수 있습니다. 위쪽 버튼으로 원래 앱에서 열 수 있습니다.
+- 맥에서는 Word 문서의 글자를 바로 고쳐 저장할 수 있습니다(표·그림·서식은 그대로 둠).
+
 ## 설치
 
 [Releases](https://github.com/sooyounPark/logview/releases) 에서 받습니다.
