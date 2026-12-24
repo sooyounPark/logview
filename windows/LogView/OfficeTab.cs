@@ -213,6 +213,8 @@ public sealed class OfficeTab : ITab
         }
         catch (Exception ex)
         {
+            if (_webReady is { IsFaulted: true } or { IsCanceled: true }) _webReady = null;   // 다시 읽기 때 새로 시도
+            if (_closed || myLoad != _loadNo) return;
             _message.Text = "미리 보기 화면(WebView2)을 띄우지 못했어요.\n" + ex.Message +
                             "\n\nMicrosoft Edge WebView2 런타임이 필요해요(윈도우 10·11에는 보통 들어 있어요).";
             UpdateStatus();
@@ -223,7 +225,14 @@ public sealed class OfficeTab : ITab
     {
         var web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(0xE8, 0xE8, 0xE8) };
         _content.Children.Add(web);
-        await web.EnsureCoreWebView2Async(await Env());
+        try { await web.EnsureCoreWebView2Async(await Env()); }
+        catch
+        {
+            // 런타임 설치 중·프로필 폴더 잠김 등으로 실패하면 반쯤 만든 것은 치우고, 다음에 다시 시도할 수 있게 비운다
+            _content.Children.Remove(web); web.Dispose();
+            if (_env is { IsFaulted: true } or { IsCanceled: true }) _env = null;
+            throw;
+        }
         // 만드는 사이 탭이 닫혔으면 브라우저 프로세스가 남지 않게 바로 정리
         if (_closed) { _content.Children.Remove(web); web.Dispose(); return; }
         var core = web.CoreWebView2;
