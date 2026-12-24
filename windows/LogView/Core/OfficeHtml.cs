@@ -74,12 +74,15 @@ public static class OfficeHtml
     /// 글꼴 이름은 글자·숫자·공백·하이픈만(스타일 주입 방지)
     internal static string? Font(string? v)
     {
-        if (string.IsNullOrWhiteSpace(v) || v.StartsWith("+")) return null;
+        if (string.IsNullOrWhiteSpace(v) || v.StartsWith("+") || v.Length > 64) return null;
         return v.All(c => char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_') ? $"'{v}'" : null;
     }
 
     /// 미리 보기 HTML 한도(넘으면 거기까지만)
     internal const int MaxHtml = 120 << 20;
+    /// 칸·글 한 덩어리 글자 수 한도(엑셀 칸 한도와 같음)
+    internal const int MaxText = 32767;
+    internal static string Cap(string s) => s.Length > MaxText ? s[..MaxText] + "…" : s;
 
     const string Csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
@@ -530,6 +533,7 @@ public static class OfficeHtml
         {
             foreach (var e in els)
             {
+                if (sb.Length > MaxHtml) return;
                 var n = e.Name;
                 if (n == W + "r") Run(e, sb, pStyle);
                 else if (n == W + "hyperlink" || n == W + "ins" || n == W + "smartTag" || n == W + "fldSimple" || n == W + "customXml" || n == W + "bdo" || n == W + "dir")
@@ -576,8 +580,9 @@ public static class OfficeHtml
             if (open) sb.Append("<span style=\"").Append(css).Append("\">");
             foreach (var e in r.Elements())
             {
+                if (sb.Length > MaxHtml) break;
                 var n = e.Name;
-                if (n == W + "t") sb.Append(Enc(e.Value));
+                if (n == W + "t") sb.Append(Enc(Cap(e.Value)));
                 else if (n == W + "tab" || n == W + "ptab") sb.Append("\t");
                 else if (n == W + "br" || n == W + "cr")
                 {
@@ -648,7 +653,7 @@ public static class OfficeHtml
                 foreach (var g in grid) sb.Append($"<col style=\"width:{Px(g)}\">");
                 sb.Append("</colgroup>");
             }
-            for (int ri = 0; ri < rows.Count; ri++)
+            for (int ri = 0; ri < rows.Count && sb.Length <= MaxHtml; ri++)
             {
                 sb.Append("<tr>");
                 foreach (var (tc, col, span, vm) in layout[ri])
@@ -703,7 +708,7 @@ public static class OfficeHtml
             var ss = pkg.Xml(Rel("/sharedStrings") ?? "xl/sharedStrings.xml");
             if (ss?.Root != null)
                 foreach (var si in ss.Root.Elements(S + "si"))
-                    _shared.Add(string.Concat(si.Descendants(S + "t").Where(t => t.Parent?.Name != S + "rPh").Select(t => t.Value)));
+                    _shared.Add(Cap(string.Concat(si.Descendants(S + "t").Where(t => t.Parent?.Name != S + "rPh").Select(t => t.Value))));
             LoadStyles(pkg.Xml(Rel("/styles") ?? "xl/styles.xml"));
         }
 
@@ -797,7 +802,7 @@ public static class OfficeHtml
             for (int i = 0; i < sheets.Count; i++)
             {
                 sb.Append($"<section class=\"sheet\" id=\"sheet{i + 1}\"><h2>{Enc(sheets[i].Name)}</h2>");
-                if (_cellBudget <= 0) { _skippedSheets++; sb.Append("<p style=\"margin:8px;color:#777\">미리 보기 한도를 넘어 이 시트는 생략했어요. Excel에서 열어 보세요.</p>"); }
+                if (_cellBudget <= 0 || sb.Length > MaxHtml) { _skippedSheets++; sb.Append("<p style=\"margin:8px;color:#777\">미리 보기 한도를 넘어 이 시트는 생략했어요. Excel에서 열어 보세요.</p>"); }
                 else cut |= Sheet(_rels[sheets[i].Id!].Target, sb);
                 sb.Append("</section>");
             }
@@ -909,6 +914,7 @@ public static class OfficeHtml
             sb.Append("</tr>");
             for (int r = 1; r <= maxR; r++)
             {
+                if (sb.Length > MaxHtml) { cut = true; break; }
                 if (hiddenRows.Contains(r)) continue;
                 sb.Append(heights.TryGetValue(r, out var h) ? $"<tr style=\"height:{Px(h * 96 / 72)}\">" : "<tr>");
                 sb.Append("<th>").Append(r).Append("</th>");
@@ -957,14 +963,14 @@ public static class OfficeHtml
             switch (t)
             {
                 case "s": return (int.TryParse(v, out var i) && i >= 0 && i < _shared.Count ? _shared[i] : "", 's');
-                case "inlineStr": return (string.Concat(c.Element(S + "is")?.Descendants(S + "t").Select(x => x.Value) ?? Enumerable.Empty<string>()), 's');
-                case "str": return (v ?? "", 's');
+                case "inlineStr": return (Cap(string.Concat(c.Element(S + "is")?.Descendants(S + "t").Select(x => x.Value) ?? Enumerable.Empty<string>())), 's');
+                case "str": return (Cap(v ?? ""), 's');
                 case "b": return (v == "1" ? "TRUE" : "FALSE", 'b');
-                case "e": return (v ?? "", 'b');
-                case "d": return (v ?? "", 'n');
+                case "e": return (Cap(v ?? ""), 'b');
+                case "d": return (Cap(v ?? ""), 'n');
             }
             if (v == null) return ("", 's');
-            if (!double.TryParse(v, NumberStyles.Float, Inv, out var d)) return (v, 's');
+            if (!double.TryParse(v, NumberStyles.Float, Inv, out var d)) return (Cap(v), 's');
             var code = _numFmts.TryGetValue(fmt, out var custom) ? custom : BuiltIn(fmt);
             return (NumberFormat.Format(d, code, _date1904), 'n');
         }
@@ -1295,6 +1301,7 @@ public static class OfficeHtml
             if (tree == null) return;
             foreach (var e in tree.Elements())
             {
+                if (sb.Length > MaxHtml) return;
                 var el = e.Name == MC + "AlternateContent" ? (e.Element(MC + "Choice") ?? e.Element(MC + "Fallback"))?.Elements().FirstOrDefault() : e;
                 if (el == null) continue;
                 var ph = el.Element(el.Name.LocalName switch { "sp" => P + "nvSpPr", "pic" => P + "nvPicPr", "graphicFrame" => P + "nvGraphicFramePr", "grpSp" => P + "nvGrpSpPr", _ => P + "nvCxnSpPr" })?
@@ -1399,6 +1406,7 @@ public static class OfficeHtml
             var counters = new int[9];
             foreach (var p in body.Elements(A + "p"))
             {
+                if (sb.Length > MaxHtml) return;
                 var pPr = p.Element(A + "pPr");
                 int lvl = Math.Clamp((int)Attr(pPr, "lvl"), 0, 8);
                 var lstLvl = lst?.Element(A + $"lvl{lvl + 1}pPr");
@@ -1434,7 +1442,7 @@ public static class OfficeHtml
                                  + (t.EndsWith("ParenR") ? ")" : t.EndsWith("ParenBoth") ? ")" : t.EndsWith("Period") ? "." : "");
                         if (t.EndsWith("ParenBoth")) bullet = "(" + bullet;
                     }
-                    else if (Val(buChar, "char") is string ch && ch.Length > 0) bullet = ch[0] >= '\uf000' ? "•" : ch;
+                    else if (Val(buChar, "char") is string ch && ch.Length > 0) bullet = ch[0] >= '\uf000' ? "•" : ch.Length > 4 ? ch[..4] : ch;
                 }
                 sb.Append("<p style=\"").Append(css).Append("\">");
                 if (bullet != null) sb.Append("<span>").Append(Enc(bullet)).Append("</span>\u00a0");
@@ -1451,7 +1459,7 @@ public static class OfficeHtml
                     if (ctx.Theme.Resolve(rPr?.Element(A + "solidFill")) is string c) rc.Append($"color:{c};");
                     if (ctx.Theme.Resolve(rPr?.Element(A + "highlight")) is string hl) rc.Append($"background:{hl};");
                     if (Font(Val(rPr?.Element(A + "ea"), "typeface") ?? Val(rPr?.Element(A + "latin"), "typeface")) is string f) rc.Append($"font-family:{f},'Malgun Gothic',sans-serif;");
-                    var text = r.Element(A + "t")?.Value ?? "";
+                    var text = Cap(r.Element(A + "t")?.Value ?? "");
                     if (rc.Length > 0) sb.Append("<span style=\"").Append(rc).Append("\">").Append(Enc(text)).Append("</span>");
                     else sb.Append(Enc(text));
                 }
