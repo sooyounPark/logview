@@ -51,8 +51,10 @@ public static class OfficeHtml
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
     internal static string Enc(string s) => WebUtility.HtmlEncode(s);
-    internal static string Px(double v) => v.ToString("0.##", Inv) + "px";
-    internal static string Num(double v) => v.ToString("0.###", Inv);
+    // 속성 숫자 하나가 수백 자리로 늘어나지 않게 범위를 묶는다
+    static double Sane(double v) => double.IsFinite(v) ? Math.Clamp(v, -1e7, 1e7) : 0;
+    internal static string Px(double v) => Sane(v).ToString("0.##", Inv) + "px";
+    internal static string Num(double v) => Sane(v).ToString("0.###", Inv);
 
     internal static double Attr(XElement? e, XName n, double def = 0) =>
         e?.Attribute(n) is XAttribute a && double.TryParse(a.Value, NumberStyles.Float, Inv, out var v) ? v : def;
@@ -1454,6 +1456,7 @@ public static class OfficeHtml
                 if (bullet != null) sb.Append("<span>").Append(Enc(bullet)).Append("</span>\u00a0");
                 foreach (var r in runs)
                 {
+                    if (sb.Length > MaxHtml) break;
                     if (r.Name == A + "br") { sb.Append("<br>"); continue; }
                     var rPr = r.Element(A + "rPr");
                     var rc = new StringBuilder();
@@ -1505,13 +1508,15 @@ public static class OfficeHtml
             sb.Append("</colgroup>");
             foreach (var tr in tbl.Elements(A + "tr"))
             {
+                if (sb.Length > MaxHtml) break;
                 sb.Append($"<tr style=\"height:{Px(Attr(tr, "h") * tf.Sy * _scale)}\">");
                 foreach (var tc in tr.Elements(A + "tc"))
                 {
+                    if (sb.Length > MaxHtml) break;
                     if (Val(tc, "hMerge") is "1" or "true" || Val(tc, "vMerge") is "1" or "true") continue;
                     sb.Append("<td");
-                    if (Attr(tc, "gridSpan") is var gs && gs > 1) sb.Append($" colspan=\"{(int)gs}\"");
-                    if (Attr(tc, "rowSpan") is var rs && rs > 1) sb.Append($" rowspan=\"{(int)rs}\"");
+                    if (Attr(tc, "gridSpan") is var gs && gs > 1) sb.Append($" colspan=\"{(int)Math.Min(gs, 1000)}\"");
+                    if (Attr(tc, "rowSpan") is var rs && rs > 1) sb.Append($" rowspan=\"{(int)Math.Min(rs, 1000)}\"");
                     if (ctx.Theme.Resolve(tc.Element(A + "tcPr")?.Element(A + "solidFill")) is string bg) sb.Append($" style=\"background:{bg}\"");
                     sb.Append('>');
                     if (tc.Element(A + "txBody") is XElement body) Text(body, null, sb, ctx);
