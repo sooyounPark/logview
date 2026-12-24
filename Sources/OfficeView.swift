@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// 오피스 문서(pptx·xlsx·docx 등)는 macOS 미리 보기(Finder 스페이스바와 같은 Quick Look)로 본다.
 /// PowerPoint·Excel·Word 를 띄우지 않아 가볍다. 크게 고칠 때는 위쪽 버튼으로 원래 앱에서 연다.
 /// Word(docx)는 "글자 고치기"로 바꾸면 문단 글자를 고쳐 저장할 수 있다(표·그림·서식은 그대로 둠, Docx.swift).
-final class OfficeViewController: NSViewController, TabContent {
+final class OfficeViewController: NSViewController, TabContent, NSSearchFieldDelegate {
 
     static let extensions: Set<String> = ["pptx", "ppt", "pptm", "ppsx", "xlsx", "xls", "xlsm", "docx", "doc", "docm",
                                           "key", "numbers", "pages", "odt", "ods", "odp", "rtf"]
@@ -27,6 +27,10 @@ final class OfficeViewController: NSViewController, TabContent {
     private let status = StatusBar(frame: .zero)
     private let openButton = NSButton(title: "", target: nil, action: nil)
     private let note = NSTextField(labelWithString: "")
+    private let searchField = NSSearchField()
+    private var keyMonitor: Any?
+    /// 슬라이드 찾기: 마지막으로 찾은 말·쪽·몇 번째
+    private var slideFind: (query: String, page: Int, index: Int, count: Int)?
     private var modeSwitch: NSSegmentedControl?
     private var previewHost = NSView()
     private let zoomSeg = NSSegmentedControl(labels: ["−", "100%", "+"], trackingMode: .momentary, target: nil, action: nil)
@@ -72,6 +76,7 @@ final class OfficeViewController: NSViewController, TabContent {
     deinit {
         bufferTimer?.invalidate()
         if let m = magnifyMonitor { NSEvent.removeMonitor(m) }
+        if let m = keyMonitor { NSEvent.removeMonitor(m) }
     }
 
     /// 로그뷰가 아닌 앱 중 이 파일을 열 앱. Microsoft 앱 → Apple 앱 → 그 밖 순서
@@ -130,7 +135,17 @@ final class OfficeViewController: NSViewController, TabContent {
         zoomSeg.setToolTip("확대 (⌘+)", forSegment: 2)
         zoomSeg.setWidth(44, forSegment: 1)
         zoomSeg.translatesAutoresizingMaskIntoConstraints = false
-        for v in [note, zoomSeg, openButton, line] as [NSView] { bar.addSubview(v) }
+        searchField.placeholderString = "미리 보기에서 찾기"
+        searchField.controlSize = .small
+        searchField.font = .systemFont(ofSize: 11)
+        searchField.sendsWholeSearchString = true
+        searchField.sendsSearchStringImmediately = false
+        searchField.target = self
+        searchField.action = #selector(searchEntered(_:))
+        searchField.delegate = self
+        searchField.isHidden = true
+        searchField.translatesAutoresizingMaskIntoConstraints = false
+        for v in [note, searchField, zoomSeg, openButton, line] as [NSView] { bar.addSubview(v) }
 
         var leading = bar.leadingAnchor
         var leadGap: CGFloat = 10
@@ -175,6 +190,9 @@ final class OfficeViewController: NSViewController, TabContent {
             bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bar.heightAnchor.constraint(equalToConstant: 30),
             note.leadingAnchor.constraint(equalTo: leading, constant: leadGap),
+            searchField.leadingAnchor.constraint(equalTo: leading, constant: leadGap),
+            searchField.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            searchField.widthAnchor.constraint(equalToConstant: 240),
             note.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             note.trailingAnchor.constraint(lessThanOrEqualTo: zoomSeg.leadingAnchor, constant: -8),
             zoomSeg.trailingAnchor.constraint(equalTo: openButton.leadingAnchor, constant: -8),
@@ -199,6 +217,14 @@ final class OfficeViewController: NSViewController, TabContent {
             if e.type == .scrollWheel { return self.commandScrolled(e) ? nil : e }
             self.pinched(e)
             return e
+        }
+        // 윈도우에서 넘어온 습관대로 Ctrl+F 도 찾기로
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, !self.editing, let win = self.view.window, e.window === win, win.isKeyWindow,
+                  e.modifierFlags.intersection([.command, .control, .option]) == .control,
+                  e.charactersIgnoringModifiers?.lowercased() == "f" else { return e }
+            self.memoFind(nil)
+            return nil
         }
         if editing { showEditor() } else { updateStatus() }
     }
@@ -484,10 +510,231 @@ final class OfficeViewController: NSViewController, TabContent {
         item.tag = action.rawValue
         tv.performTextFinderAction(item)
     }
-    @objc func memoFind(_ sender: Any?) { finder(.showFindInterface) }
+    @objc func memoFind(_ sender: Any?) {
+        if editing { finder(.showFindInterface); return }
+        note.isHidden = true
+        searchField.isHidden = false
+        view.window?.makeFirstResponder(searchField)
+        searchField.currentEditor()?.selectAll(nil)
+    }
     @objc func memoReplace(_ sender: Any?) { finder(.showReplaceInterface) }
-    @objc func memoFindNext(_ sender: Any?) { finder(.nextMatch) }
-    @objc func memoFindPrevious(_ sender: Any?) { finder(.previousMatch) }
+    @objc func memoFindNext(_ sender: Any?) { editing ? finder(.nextMatch) : previewFind(backwards: false) }
+    @objc func memoFindPrevious(_ sender: Any?) { editing ? finder(.previousMatch) : previewFind(backwards: true) }
+
+    // MARK: 미리 보기에서 찾기 (⌘F·Ctrl+F, Enter 다음, ⇧Enter 이전, Esc 닫기)
+
+    @objc private func searchEntered(_ sender: NSSearchField) {
+        if sender.stringValue.isEmpty { slideFind = nil; flash(""); return }
+        previewFind(backwards: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        guard control === searchField else { return false }
+        if sel == #selector(NSResponder.cancelOperation(_:)) { closeSearch(); return true }
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            previewFind(backwards: NSApp.currentEvent?.modifierFlags.contains(.shift) == true)
+            return true
+        }
+        return false
+    }
+
+    private func closeSearch() {
+        if let wk = webView { webFind(wk, "", dir: 1) }
+        if let sv = slideView, slideFind != nil, sv.responds(to: NSSelectorFromString("displayBundle")),
+           let b = sv.value(forKey: "displayBundle") as? NSObject,
+           let setHi = Self.imp(b, "setHighlightedOccurrences:", "v@:@", as: SetObj.self) {
+            setHi(b, NSSelectorFromString("setHighlightedOccurrences:"), NSArray())
+        }
+        slideFind = nil
+        flash("")
+        searchField.isHidden = true
+        note.isHidden = false
+        if let host = previewHost.superview { view.window?.makeFirstResponder(host) }
+    }
+
+    private func previewFind(backwards: Bool) {
+        let q = searchField.stringValue
+        guard !q.isEmpty else { memoFind(nil); return }
+        if let wk = webView {
+            webFind(wk, q, dir: backwards ? -1 : 1)
+        } else if let sv = slideView {
+            findInSlides(sv, q, backwards: backwards)
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    // 웹 화면(엑셀·워드): 찾은 곳을 <mark> 로 칠한다. 엑셀 시트는 다른 출처의 iframe 이라
+    // 시트 안에 찾기 도우미(사용자 스크립트)를 넣고 postMessage 로 주고받는다. 모두 격리된 세계(.defaultClient)에서 돈다.
+    private static let findCoreJS = #"""
+function lvFindCore(q, dir) {
+  // 찾은 곳은 노랑, 지금 위치는 주황 <mark> 로 감싼다(미리 보기 화면에서는 CSS Highlight 가 칠해지지 않음)
+  const d = document;
+  const st = window.__lvFind || (window.__lvFind = { q: null, marks: [], i: -1 });
+  const ALL = '#ffe14d', CUR = '#ff9632';
+  function clear() {
+    const parents = new Set();
+    for (const m of d.querySelectorAll('mark[data-lvf]')) {
+      const p = m.parentNode;
+      while (m.firstChild) p.insertBefore(m.firstChild, m);
+      p.removeChild(m);
+      parents.add(p);
+    }
+    for (const p of parents) p.normalize();
+    st.marks = []; st.i = -1;
+  }
+  function wrap(needle) {
+    const nodes = [], starts = [];
+    let text = '';
+    const w = d.createTreeWalker(d.body || d.documentElement, NodeFilter.SHOW_TEXT, {
+      acceptNode: n => /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA)$/.test(n.parentNode.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    });
+    for (let n; (n = w.nextNode());) { nodes.push(n); starts.push(text.length); text += n.data; }
+    const low = text.toLowerCase(), hits = [];
+    for (let p = low.indexOf(needle); p >= 0 && hits.length < 3000; p = low.indexOf(needle, p + needle.length)) hits.push(p);
+    const at = pos => { let lo = 0, hi = nodes.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (starts[m] <= pos) lo = m; else hi = m - 1; } return lo; };
+    const marks = hits.map(() => []);
+    // 뒤에서부터 감싸야 앞쪽 위치가 흐트러지지 않는다
+    for (let h = hits.length - 1; h >= 0; h--) {
+      const s = hits[h], e = s + needle.length;
+      for (let k = at(e - 1); k >= at(s); k--) {
+        const node = nodes[k], a = Math.max(s, starts[k]) - starts[k], b = Math.min(e, starts[k] + node.data.length) - starts[k];
+        if (b <= a) continue;
+        const r = d.createRange();
+        r.setStart(node, a); r.setEnd(node, b);
+        const m = d.createElement('mark');
+        m.setAttribute('data-lvf', '');
+        m.style.background = ALL; m.style.color = '#000'; m.style.padding = '0'; m.style.borderRadius = '2px';
+        r.surroundContents(m);
+        marks[h].unshift(m);
+      }
+    }
+    return marks.filter(x => x.length);
+  }
+  const needle = String(q || '').toLowerCase();
+  if (!needle) { clear(); st.q = null; return { count: 0, index: -1 }; }
+  const fresh = st.q !== needle || !st.marks.length || !st.marks[0][0].isConnected;
+  if (fresh) {
+    clear();
+    st.q = needle;
+    st.marks = wrap(needle);
+    st.i = dir < 0 ? st.marks.length - 1 : 0;
+  } else {
+    for (const m of st.marks[st.i] || []) m.style.background = ALL;
+    st.i = (st.i + dir + st.marks.length) % st.marks.length;
+  }
+  const cur = st.marks[st.i];
+  if (cur) {
+    for (const m of cur) m.style.background = CUR;
+    cur[0].scrollIntoView({ block: 'center', inline: 'center' });
+  }
+  return { count: st.marks.length, index: st.i };
+}
+"""#
+    private static let frameListenerJS = #"""
+window.addEventListener('message', e => {
+  const m = e.data && e.data.__lvFind;
+  if (!m || !e.source) return;
+  e.source.postMessage({ __lvFindResult: lvFindCore(m.q, m.dir) }, '*');
+});
+"""#
+    private static let mainCallJS = #"""
+const f = [...document.querySelectorAll('iframe')].find(x => x.getClientRects().length && x.contentWindow);
+if (!f) return lvFindCore(q, dir);
+const ask = () => new Promise(res => {
+  const h = e => { if (e.data && e.data.__lvFindResult) { removeEventListener('message', h); res(e.data.__lvFindResult); } };
+  addEventListener('message', h);
+  f.contentWindow.postMessage({ __lvFind: { q, dir } }, '*');
+  setTimeout(() => { removeEventListener("message", h); res(null); }, 400);
+});
+let r = await ask();
+if (!r) {
+  // 찾기 도우미가 아직 안 들어간 시트: 한 번 다시 읽혀서 넣는다
+  await new Promise(res => { f.addEventListener('load', res, { once: true }); f.src = f.src; setTimeout(res, 4000); });
+  r = await ask();
+}
+return r || { count: -1, index: -1 };
+"""#
+
+    private func webFind(_ wk: WKWebView, _ q: String, dir: Int) {
+        let ucc = wk.configuration.userContentController
+        let helper = Self.findCoreJS + "\n" + Self.frameListenerJS
+        if !ucc.userScripts.contains(where: { $0.source == helper }) {
+            ucc.addUserScript(WKUserScript(source: helper, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: .defaultClient))
+        }
+        wk.callAsyncJavaScript(Self.findCoreJS + "\n" + Self.mainCallJS, arguments: ["q": q, "dir": dir], in: nil, in: .defaultClient) { [weak self] r in
+            guard let self, !q.isEmpty else { return }
+            let d = (try? r.get()) as? [String: Any]
+            let count = (d?["count"] as? NSNumber)?.intValue ?? -1, idx = (d?["index"] as? NSNumber)?.intValue ?? -1
+            if count < 0 { self.flash("이 문서에서는 찾기를 쓸 수 없어요"); NSSound.beep() }
+            else if count == 0 { self.flash("‘\(q)’ 없음"); NSSound.beep() }
+            else { self.flash("‘\(q)’ \(idx + 1)/\(count) · Enter 다음, ⇧Enter 이전") }
+        }
+    }
+
+    // 슬라이드(PDF) 미리 보기에는 공개된 찾기가 없어, 미리 보기 안쪽 기능을 조심스럽게(있을 때만) 쓴다
+    private typealias FindFn = @convention(c) (AnyObject, Selector, NSString, UInt, UInt) -> AnyObject?
+    private typealias SetUInt = @convention(c) (AnyObject, Selector, UInt) -> Void
+    private typealias SetObj = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    private typealias GetUInt = @convention(c) (AnyObject, Selector) -> UInt
+
+    /// 이름과 인자 모양이 예상대로일 때만 함수를 꺼낸다(macOS 가 바뀌면 nil → 찾기만 꺼짐)
+    private static func imp<T>(_ obj: NSObject, _ name: String, _ types: String, as: T.Type) -> T? {
+        let sel = NSSelectorFromString(name)
+        guard let m = class_getInstanceMethod(type(of: obj), sel), let enc = method_getTypeEncoding(m),
+              String(cString: enc).filter({ !$0.isNumber }) == types else { return nil }
+        return unsafeBitCast(method_getImplementation(m), to: T.self)
+    }
+
+    private func findInSlides(_ sv: NSView, _ q: String, backwards: Bool) {
+        guard sv.responds(to: NSSelectorFromString("displayBundle")),
+              let b = sv.value(forKey: "displayBundle") as? NSObject,
+              let find = Self.imp(b, "findOccurrencesOfString:inPage:withOptions:", "@@:@QQ", as: FindFn.self),
+              let pages = Self.imp(b, "numberOfPages", "Q@:", as: GetUInt.self),
+              let setPage = Self.imp(b, "setCurrentPage:", "v@:Q", as: SetUInt.self) else {
+            flash("슬라이드에서는 찾기를 쓸 수 없어요")
+            NSSound.beep()
+            return
+        }
+        let setHi = Self.imp(b, "setHighlightedOccurrences:", "v@:@", as: SetObj.self)
+        let setFocus = Self.imp(b, "setFocusedOccurrenceIndex:", "v@:Q", as: SetUInt.self)
+        let getPage = Self.imp(b, "currentPage", "Q@:", as: GetUInt.self)
+        let n = Int(pages(b, NSSelectorFromString("numberOfPages")))
+        guard n > 0 else { return }
+        func hits(_ p: Int) -> NSArray {
+            (find(b, NSSelectorFromString("findOccurrencesOfString:inPage:withOptions:"), q as NSString, UInt(p),
+                  UInt(NSString.CompareOptions.caseInsensitive.rawValue)) as? NSArray) ?? []
+        }
+        // 같은 쪽 안에서 다음·이전
+        if var f = slideFind, f.query == q {
+            let next = f.index + (backwards ? -1 : 1)
+            if next >= 0, next < f.count {
+                f.index = next; slideFind = f
+                setFocus?(b, NSSelectorFromString("setFocusedOccurrenceIndex:"), UInt(next))
+                flash("‘\(q)’ \(f.page + 1)쪽 \(next + 1)/\(f.count)")
+                return
+            }
+        }
+        let start: Int
+        if let f = slideFind, f.query == q { start = f.page + (backwards ? -1 : 1) }
+        else { start = getPage.map { Int($0(b, NSSelectorFromString("currentPage"))) } ?? 0 }
+        for i in 0..<n {
+            let p = ((start + (backwards ? -i : i)) % n + n) % n
+            let h = hits(p)
+            guard h.count > 0 else { continue }
+            let idx = backwards ? h.count - 1 : 0
+            slideFind = (q, p, idx, h.count)
+            setPage(b, NSSelectorFromString("setCurrentPage:"), UInt(p))
+            setHi?(b, NSSelectorFromString("setHighlightedOccurrences:"), h)
+            setFocus?(b, NSSelectorFromString("setFocusedOccurrenceIndex:"), UInt(idx))
+            flash("‘\(q)’ \(p + 1)쪽 \(idx + 1)/\(h.count) · Enter 다음, ⇧Enter 이전")
+            return
+        }
+        slideFind = nil
+        setHi?(b, NSSelectorFromString("setHighlightedOccurrences:"), NSArray())
+        flash("‘\(q)’ 없음")
+        NSSound.beep()
+    }
 
     private func updateStatus() {
         var parts = [ByteCountFormatter.string(fromByteCount: Int64(fileSize), countStyle: .file)]
@@ -560,6 +807,7 @@ final class OfficeViewController: NSViewController, TabContent {
         try? FileManager.default.removeItem(at: bufferURL)
         preview?.close()
         if let m = magnifyMonitor { NSEvent.removeMonitor(m); magnifyMonitor = nil }
+        if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
     }
 
     /// 창으로 돌아왔을 때 파일이 바뀌었으면(Word 에서 고쳐 저장) 다시 읽는다. 고치는 중이면 건드리지 않는다
