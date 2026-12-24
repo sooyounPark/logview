@@ -383,8 +383,13 @@ function lvFindCore(q, dir) {
         if (FilePath == null) return;
         try
         {
-            if (_appExe != null) Process.Start(new ProcessStartInfo(_appExe) { ArgumentList = { FilePath }, UseShellExecute = false });
-            else Process.Start(new ProcessStartInfo("rundll32.exe") { ArgumentList = { "shell32.dll,OpenAs_RunDLL", FilePath }, UseShellExecute = false });
+            if (_appExe != null) Process.Start(new ProcessStartInfo(_appExe) { ArgumentList = { FilePath }, UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(_appExe) ?? "" });
+            else
+            {
+                // 현재 폴더의 가짜 rundll32 를 집지 않게 시스템 폴더의 것을 절대 경로로
+                var sys = Environment.SystemDirectory;
+                Process.Start(new ProcessStartInfo(Path.Combine(sys, "rundll32.exe")) { ArgumentList = { "shell32.dll,OpenAs_RunDLL", FilePath }, UseShellExecute = false, WorkingDirectory = sys });
+            }
         }
         catch (Exception ex) { Ui.Error("앱을 열 수 없습니다", ex.Message); }
     }

@@ -115,6 +115,20 @@ var dtd = MakeZip("dtd.docx",
 bool rejected = false;
 try { OfficeHtml.Convert(dtd); } catch (System.Xml.XmlException) { rejected = true; }
 Check(rejected, "DTD·외부 개체가 든 문서는 거절");
+var deepXml = "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>" + string.Concat(Enumerable.Repeat("<w:sdt><w:sdtContent>", 2000)) + string.Concat(Enumerable.Repeat("</w:sdtContent></w:sdt>", 2000)) + "</w:body></w:document>";
+var deep = MakeZip("deep.docx", ("_rels/.rels", Rels(("r1", "officeDocument", "word/document.xml"))), ("word/document.xml", deepXml));
+bool deepRejected = false;
+try { OfficeHtml.Convert(deep); } catch (InvalidDataException) { deepRejected = true; }
+Check(deepRejected, "아주 깊게 중첩된 문서는 거절(재귀 넘침 방지)");
+var bigMerge = MakeZip("merge.xlsx",
+    ("_rels/.rels", Rels(("r1", "officeDocument", "xl/workbook.xml"))),
+    ("xl/_rels/workbook.xml.rels", Rels(("s1", "worksheet", "worksheets/sheet1.xml"))),
+    ("xl/workbook.xml", "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"" + OD + "\"><sheets><sheet name=\"s\" sheetId=\"1\" r:id=\"s1\"/></sheets></workbook>"),
+    ("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData><row r=\"300\"><c r=\"CV300\"><v>1</v></c></row></sheetData><mergeCells>" +
+        string.Concat(Enumerable.Repeat("<mergeCell ref=\"A1:CV300\"/><mergeCell ref=\"A0:B-5\"/><mergeCell ref=\"ZZZZZ1:A99999999999\"/>", 20000)) + "</mergeCells></worksheet>"));
+var swm = System.Diagnostics.Stopwatch.StartNew();
+OfficeHtml.Convert(bigMerge);
+Check(swm.ElapsedMilliseconds < 5000, $"겹친·잘못된 병합이 많아도 금방 끝남 ({swm.ElapsedMilliseconds}ms)");
 
 Directory.Delete(dir, true);
 Console.WriteLine(fails == 0 ? "모두 통과" : $"{fails}개 실패");

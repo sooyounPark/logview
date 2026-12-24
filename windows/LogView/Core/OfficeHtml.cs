@@ -78,6 +78,9 @@ public static class OfficeHtml
         return v.All(c => char.IsLetterOrDigit(c) || c == ' ' || c == '-' || c == '_') ? $"'{v}'" : null;
     }
 
+    /// 미리 보기 HTML 한도(넘으면 거기까지만)
+    internal const int MaxHtml = 120 << 20;
+
     const string Csp = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
     internal static string Page(string kind, string css, string body) =>
@@ -94,6 +97,7 @@ public static class OfficeHtml
     internal sealed class Pkg : IDisposable
     {
         const long MaxPart = 64L << 20, MaxImages = 200L << 20;
+        const int MaxDepth = 256;
         readonly ZipArchive _zip;
         readonly Dictionary<string, ZipArchiveEntry> _entries = new(StringComparer.OrdinalIgnoreCase);
         long _imageBytes;
@@ -118,7 +122,20 @@ public static class OfficeHtml
             using var s = e.Open();
             var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = MaxPart * 2 };
             using var r = XmlReader.Create(s, settings);
-            return XDocument.Load(r);
+            var doc = XDocument.Load(r);
+            // 아주 깊게 중첩된 문서는 그리는 중 재귀가 넘치지 않게 거절
+            if (doc.Root != null)
+            {
+                var stack = new Stack<(XElement, int)>();
+                stack.Push((doc.Root, 1));
+                while (stack.Count > 0)
+                {
+                    var (el, depth) = stack.Pop();
+                    if (depth > MaxDepth) throw new InvalidDataException("너무 깊게 중첩된 문서예요");
+                    foreach (var c in el.Elements()) stack.Push((c, depth + 1));
+                }
+            }
+            return doc;
         }
 
         public byte[]? Bytes(string part, long max)
@@ -303,6 +320,7 @@ public static class OfficeHtml
         XElement? _defaultRPr, _defaultPPr;
         readonly ThemeColors _theme;
         int _pages = 1, _tables, _images;
+        bool _truncated;
 
         public Docx(Pkg pkg)
         {
@@ -364,6 +382,7 @@ public static class OfficeHtml
         {
             foreach (var e in els)
             {
+                if (sb.Length > MaxHtml) { if (!_truncated) { _truncated = true; sb.Append("<p class=\"missing\">미리 보기 한도를 넘어 뒷부분은 생략했어요</p>"); } return; }
                 if (e.Name == W + "p") Paragraph(e, sb);
                 else if (e.Name == W + "tbl") Table(e, sb);
                 else if (e.Name == W + "sdt") Blocks(e.Element(W + "sdtContent")?.Elements() ?? Enumerable.Empty<XElement>(), sb);
@@ -462,7 +481,7 @@ public static class OfficeHtml
             if (lvl == null) return (null, null);
             if (!_counters.TryGetValue(numId, out var cnt)) _counters[numId] = cnt = new int[9];
             ilvl = Math.Clamp(ilvl, 0, 8);
-            if (cnt[ilvl] == 0) cnt[ilvl] = (int)Attr(lvl.Element(W + "start"), W + "val", 1) - 1;
+            if (cnt[ilvl] == 0) cnt[ilvl] = (int)Math.Clamp(Attr(lvl.Element(W + "start"), W + "val", 1), 0, 32767) - 1;
             cnt[ilvl]++;
             for (int i = ilvl + 1; i < 9; i++) cnt[i] = 0;
             var fmt = Val(lvl.Element(W + "numFmt"), W + "val") ?? "decimal";
@@ -476,6 +495,7 @@ public static class OfficeHtml
                 var f = i == ilvl ? fmt : Val(Lvl(i)?.Element(W + "numFmt"), W + "val") ?? "decimal";
                 return FormatNumber(Math.Max(1, cnt[i]), f);
             });
+            if (label.Length > 40) label = label[..40];
             return (label, lvl.Element(W + "pPr")?.Element(W + "ind"));
         }
 
@@ -498,6 +518,7 @@ public static class OfficeHtml
 
         static string Roman(int n)
         {
+            if (n is < 1 or > 3999) return n.ToString();
             var vals = new[] { 1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1 };
             var syms = new[] { "M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I" };
             var sb = new StringBuilder();
@@ -801,8 +822,8 @@ public static class OfficeHtml
         {
             int col = 0, i = 0;
             for (; i < r.Length && char.IsLetter(r[i]); i++) col = col * 26 + (char.ToUpperInvariant(r[i]) - 'A' + 1);
-            int.TryParse(r.AsSpan(i), out var row);
-            return (row, col);
+            int.TryParse(r.AsSpan(i), NumberStyles.None, Inv, out var row);
+            return (row, i > 3 ? int.MaxValue : col);
         }
 
         static string ColName(int c)
@@ -863,13 +884,18 @@ public static class OfficeHtml
                 }
             var covered = new HashSet<(int, int)>();
             var spans = new Dictionary<(int, int), (int Rows, int Cols)>();
+            long mergeBudget = 4L * maxR * maxC + 10_000;
             foreach (var m in root.Element(S + "mergeCells")?.Elements(S + "mergeCell") ?? Enumerable.Empty<XElement>())
             {
                 var rf = (Val(m, "ref") ?? "").Split(':');
                 if (rf.Length != 2) continue;
                 var (r1, c1) = Ref(rf[0]); var (r2, c2) = Ref(rf[1]);
-                if (r1 > maxR || c1 > maxC) continue;
+                if (r1 < 1 || c1 < 1 || r2 < r1 || c2 < c1 || r1 > maxR || c1 > maxC) continue;
+                if (covered.Contains((r1, c1)) || spans.ContainsKey((r1, c1))) continue;   // 겹치는 병합은 무시
                 r2 = Math.Min(r2, maxR); c2 = Math.Min(c2, maxC);
+                // 병합 칸 표시는 그리는 칸 수 안에서만(겹친 병합이 많아도 멈추지 않게)
+                mergeBudget -= (long)(r2 - r1 + 1) * (c2 - c1 + 1);
+                if (mergeBudget < 0) break;
                 int rows = Enumerable.Range(r1, r2 - r1 + 1).Count(r => !hiddenRows.Contains(r));
                 int cols = Enumerable.Range(c1, c2 - c1 + 1).Count(c => !hiddenCols[c]);
                 spans[(r1, c1)] = (rows, cols);
@@ -1168,6 +1194,7 @@ public static class OfficeHtml
             foreach (var id in ids)
             {
                 n++;
+                if (sb.Length > MaxHtml) { sb.Append("<p class=\"missing\">미리 보기 한도를 넘어 뒤 슬라이드는 생략했어요</p>"); break; }
                 var part = rels[id!].Target;
                 var slide = _pkg.Xml(part)?.Root;
                 if (slide == null) continue;
@@ -1400,7 +1427,7 @@ public static class OfficeHtml
                     {
                         counters[lvl]++;
                         for (int i = lvl + 1; i < 9; i++) counters[i] = 0;
-                        int n = counters[lvl] + (int)Attr(buNum, "startAt", 1) - 1;
+                        int n = counters[lvl] + (int)Math.Clamp(Attr(buNum, "startAt", 1), 1, 32767) - 1;
                         var t = Val(buNum, "type") ?? "arabicPeriod";
                         bullet = (t.StartsWith("alphaLc") ? ((char)('a' + (n - 1) % 26)).ToString() : t.StartsWith("alphaUc") ? ((char)('A' + (n - 1) % 26)).ToString()
                                  : t.StartsWith("circleNum") && n <= 20 ? ((char)('\u2460' + n - 1)).ToString() : n.ToString())
